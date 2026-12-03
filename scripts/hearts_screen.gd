@@ -15,8 +15,10 @@ var status_label: Label
 var players_label: Label
 var trick_label: Label
 var hand_row: HFlowContainer
+var pass_button: Button
 var round_button: Button
 var last_trick_notice := ""
+var selected_passing_cards: Array[Dictionary] = []
 
 func _ready() -> void:
 	_build_screen()
@@ -98,6 +100,12 @@ func _build_screen() -> void:
 	hand_row.add_theme_constant_override("v_separation", 7)
 	page.add_child(hand_row)
 
+	pass_button = Button.new()
+	pass_button.text = "Pass selected cards"
+	pass_button.custom_minimum_size = Vector2(0, 42)
+	pass_button.pressed.connect(_on_pass_pressed)
+	page.add_child(pass_button)
+
 	round_button = Button.new()
 	round_button.text = "Deal another hand"
 	round_button.custom_minimum_size = Vector2(0, 42)
@@ -107,7 +115,9 @@ func _build_screen() -> void:
 
 func _refresh() -> void:
 	var status := ""
-	if game.round_over:
+	if game.passing_phase:
+		status = "Choose 3 cards to pass %s." % game.pass_direction
+	elif game.round_over:
 		if game.match_over:
 			status = "%s wins the match!  Final scores: %s" % [
 				game.player_names[game.match_winner], _score_text()
@@ -124,6 +134,11 @@ func _refresh() -> void:
 		else:
 			status = "%s is thinking…" % game.player_names[game.current_player]
 	status_label.text = status
+	pass_button.visible = game.passing_phase
+	pass_button.text = "Pass %d selected card%s" % [
+		selected_passing_cards.size(), "" if selected_passing_cards.size() == 1 else "s"
+	]
+	pass_button.disabled = selected_passing_cards.size() != 3
 
 	var player_lines: Array[String] = []
 	for player in 4:
@@ -150,15 +165,18 @@ func _refresh() -> void:
 		button.add_theme_font_size_override("font_size", 17)
 		var color: Color = RED if card["suit"] == "H" or card["suit"] == "D" else INK
 		button.add_theme_color_override("font_color", color)
-		button.add_theme_stylebox_override("normal", _card_style(Color("#f3eddf")))
+		var card_color := Color("#e8bf72") if selected_passing_cards.has(card) else Color("#f3eddf")
+		button.add_theme_stylebox_override("normal", _card_style(card_color))
 		button.add_theme_stylebox_override("hover", _card_style(Color("#fff8e9")))
 		button.add_theme_stylebox_override("disabled", _card_style(Color("#a5afa4")))
-		button.disabled = game.current_player != 0 or game.round_over or not game.legal_cards(0).has(card)
+		button.disabled = not game.passing_phase and (
+			game.current_player != 0 or game.round_over or not game.legal_cards(0).has(card)
+		)
 		button.pressed.connect(_on_card_pressed.bind(card))
 		hand_row.add_child(button)
 
 func _advance_bots() -> void:
-	while not game.round_over and game.current_player != 0:
+	while not game.round_over and not game.passing_phase and game.current_player != 0:
 		await get_tree().create_timer(0.32).timeout
 		var card := game.choose_bot_card()
 		if card.is_empty():
@@ -170,6 +188,13 @@ func _advance_bots() -> void:
 			await get_tree().create_timer(0.45).timeout
 
 func _on_card_pressed(card: Dictionary) -> void:
+	if game.passing_phase:
+		if selected_passing_cards.has(card):
+			selected_passing_cards.erase(card)
+		elif selected_passing_cards.size() < 3:
+			selected_passing_cards.append(card)
+		_refresh()
+		return
 	var result := game.play_card(card)
 	if not result["played"]:
 		return
@@ -177,10 +202,19 @@ func _on_card_pressed(card: Dictionary) -> void:
 	_refresh()
 	call_deferred("_advance_bots")
 
+func _on_pass_pressed() -> void:
+	if not game.complete_passing(selected_passing_cards):
+		return
+	selected_passing_cards.clear()
+	_refresh()
+	call_deferred("_advance_bots")
+
 func _on_round_button() -> void:
 	if game.match_over:
 		game.scores = [0, 0, 0, 0]
+		game.rounds_dealt = 0
 	game.deal_round()
+	selected_passing_cards.clear()
 	last_trick_notice = ""
 	_refresh()
 	call_deferred("_advance_bots")
