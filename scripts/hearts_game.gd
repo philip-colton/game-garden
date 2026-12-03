@@ -25,6 +25,7 @@ func _init() -> void:
 	deal_round()
 
 func deal_round() -> void:
+	dealer = (dealer + 1) % PLAYER_COUNT
 	hands.clear()
 	for _player in PLAYER_COUNT:
 		hands.append([])

@@ -1,6 +1,7 @@
 extends SceneTree
 
 const HeartsGameScript = preload("res://scripts/hearts_game.gd")
+const HeartsCardScript = preload("res://scripts/playing_card.gd")
 const ChessGameScript = preload("res://scripts/chess_game.gd")
 
 var failures: Array[String] = []
@@ -217,6 +218,10 @@ func _test_game_scenes() -> void:
 	root.add_child(hearts_screen)
 	await process_frame
 	_check(is_instance_valid(hearts_screen), "Hearts screen instantiates.")
+	var initial_hand_row: HFlowContainer = hearts_screen.get("hand_row")
+	_check(initial_hand_row.get_child_count() == 13, "The player's face-up hand has 13 cards.")
+	var initial_players_label: Label = hearts_screen.get("players_label")
+	_check(initial_players_label.text.contains("DEALER"), "Hearts marks the dealer among the players.")
 	var hearts_game_state = hearts_screen.get("game")
 	var pass_cards: Array = hearts_game_state.get("hands")[0].slice(0, 3)
 	for card in pass_cards:
@@ -235,10 +240,20 @@ func _test_game_scenes() -> void:
 	_check(hand_row.get_child_count() == 1, "Hearts shows the player's cards as controls.")
 	if hand_row.get_child_count() == 1:
 		var two_clubs: Button = hand_row.get_child(0)
-		_check(two_clubs.text == "2\n♣" and not two_clubs.disabled, "The playable Hearts card is enabled and labeled.")
+		_check(two_clubs.get("card_data") == {"suit": "C", "rank": 2} and not two_clubs.disabled, "The playable Hearts card is drawn and enabled.")
+		_check(two_clubs.get_script() == HeartsCardScript, "Hearts uses a drawn standard card face.")
+		_check(two_clubs.custom_minimum_size == Vector2(70, 100), "Hearts cards use a traditional playing-card proportion.")
+		var opponent_hands: Control = hearts_screen.get("opponent_hands_layer")
+		_check(opponent_hands.get_child_count() == 39, "Hearts displays the three opponents' card backs.")
+		if opponent_hands.get_child_count() > 0:
+			_check(opponent_hands.get_child(0).get("is_face_down"), "Opponent cards display their backs.")
 		two_clubs.emit_signal("pressed")
 		_check(hands[0].is_empty(), "Clicking a Hearts card plays it.")
 		_check(hearts_game_state.get("trick").size() == 1, "The Hearts trick records the played card.")
+		var trick_cards: Control = hearts_screen.get("trick_cards_layer")
+		_check(trick_cards.get_child_count() == 1, "A played Hearts card animates onto the table.")
+		if trick_cards.get_child_count() == 1:
+			_check(trick_cards.get_child(0).get("card_data") == {"suit": "C", "rank": 2}, "The table displays the played card face.")
 	hearts_game_state.set("current_player", 0)
 	hearts_screen.queue_free()
 
