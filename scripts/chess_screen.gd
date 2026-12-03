@@ -2,6 +2,8 @@ extends Control
 
 signal exit_requested
 
+const ChessGameScript = preload("res://scripts/chess_game.gd")
+
 const INK := Color("#172728")
 const PAPER := Color("#f3eddf")
 const MUTED := Color("#b7c8bb")
@@ -14,7 +16,7 @@ const PIECES := {
 	"k": "♚", "q": "♛", "r": "♜", "b": "♝", "n": "♞", "p": "♟"
 }
 
-var game := ChessGame.new()
+var game := ChessGameScript.new()
 var board_grid: GridContainer
 var status_label: Label
 var square_buttons: Array[Button] = []

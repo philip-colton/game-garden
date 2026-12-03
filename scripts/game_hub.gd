@@ -4,6 +4,7 @@ signal game_selected(scene: PackedScene)
 
 const HEARTS_SCENE: PackedScene = preload("res://scenes/games/hearts.tscn")
 const CHESS_SCENE: PackedScene = preload("res://scenes/games/chess.tscn")
+const DRAGON_FARM_SCENE: PackedScene = preload("res://scenes/games/dragon_farm.tscn")
 
 const INK := Color("#172728")
 const PAPER := Color("#f3eddf")
@@ -57,6 +58,12 @@ func _build_hub() -> void:
 		"Play Chess",
 		func(): game_selected.emit(CHESS_SCENE)
 	))
+	games.add_child(_game_card(
+		"03  ·  EMBERHOM",
+		"A short farming-and-adventure draft. Discover an egg, raise Ember, and defend the village.",
+		"Play Emberhom",
+		func(): game_selected.emit(DRAGON_FARM_SCENE)
+	))
 
 	var roadmap_title := _label("GROWING GARDENS", 16, ACCENT)
 	page.add_child(roadmap_title)
@@ -64,12 +71,8 @@ func _build_hub() -> void:
 	roadmap.add_theme_constant_override("separation", 18)
 	page.add_child(roadmap)
 	roadmap.add_child(_roadmap_card(
-		"Field Notes",
-		"A cozy farming and life-sim RPG: tend a small original homestead, meet its neighbors, and let the seasons shape your days."
-	))
-	roadmap.add_child(_roadmap_card(
-		"Emberbound",
-		"A dragon-themed roguelike adventure novel: make branching choices, build a changing party, and uncover a fresh story each run."
+		"Emberhom",
+		"The initial top-down draft is now playable. The full kingdom story and seasonal systems remain on the road ahead."
 	))
 
 	var footer := _label("Made for curious minds · All game content and presentation are original.", 13, MUTED)
