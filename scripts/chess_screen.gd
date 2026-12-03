@@ -86,7 +86,7 @@ func _build_screen() -> void:
 				board_grid.add_child(button)
 
 	var note := Label.new()
-	note.text = "Select a piece, then choose a highlighted square · Pawns promote to queens · Castling and en passant are not included yet"
+	note.text = "Select a piece, then choose a highlighted square · Pawns promote to queens · Castling and en passant are supported"
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	note.add_theme_font_size_override("font_size", 13)
 	note.add_theme_color_override("font_color", MUTED)
