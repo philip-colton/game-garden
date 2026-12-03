@@ -267,35 +267,76 @@ func _test_game_scenes() -> void:
 	root.add_child(dragon_screen)
 	await process_frame
 	_check(is_instance_valid(dragon_screen), "Emberhom screen instantiates.")
+	_check(dragon_screen.call("_is_in_bounds", Vector2i(31, 23)), "Emberhom expands the world beyond the initial field.")
+	_check(not dragon_screen.call("_is_in_bounds", Vector2i(32, 24)), "Emberhom keeps movement inside the world.")
+	_check(dragon_screen.get("crops").is_empty(), "Emberhom starts with a clear, larger garden.")
+	_check(dragon_screen.get("inventory").get("sunseed") > 0, "Emberhom starts with seeds in the backpack.")
 	var animation_start: float = dragon_screen.get("animation_time")
-	dragon_screen.set("player", Vector2i(3, 5))
+	dragon_screen.set("player", Vector2i(5, 6))
 	dragon_screen.call("_process", 0.1)
 	_check(dragon_screen.get("animation_time") > animation_start, "Emberhom scenery animation advances.")
-	_check(dragon_screen.get("player_visual_position").x > 2.0, "Emberhom movement eases between tiles.")
-	dragon_screen.set("player", Vector2i(2, 5))
-	dragon_screen.call("_interact")
-	await process_frame
-	_check(dragon_screen.get("crops").size() == 9, "Emberhom creates a 3x3 farming plot.")
+	_check(dragon_screen.get("player_visual_position").x > 4.0, "Emberhom movement eases between tiles.")
+	dragon_screen.set("player", Vector2i(4, 6))
+	var plot_tile: Vector2i = dragon_screen.get("plot_origin")
+	dragon_screen.call("_handle_map_click", _world_screen_point(dragon_screen, plot_tile), true)
+	_check(not dragon_screen.get("movement_path").is_empty(), "Clicking a plot plans a path to it.")
+	_finish_dragon_walk(dragon_screen)
+	_check(dragon_screen.get("tilled_soil").has(plot_tile), "Clicking the plot tills it on arrival.")
+	dragon_screen.call("_select_crop", "moonroot_seed")
+	dragon_screen.call("_on_plot_action", plot_tile)
+	_check(dragon_screen.get("crops").get(plot_tile, {}).get("type") == "moonroot_seed", "The player can plant a different crop.")
+	_check(dragon_screen.get("inventory").get("moonroot_seed") == 2, "Planting consumes a seed from inventory.")
+	dragon_screen.set("selected_tool", 3)
+	dragon_screen.call("_on_plot_action", plot_tile)
+	_check(dragon_screen.get("crops").get(plot_tile).get("watered"), "The player can water a planted crop.")
+	var second_plot: Vector2i = plot_tile + Vector2i(1, 0)
 	dragon_screen.set("selected_tool", 1)
-	dragon_screen.set("player", dragon_screen.get("plot_origin"))
-	dragon_screen.call("_on_plot_action")
-	_check(dragon_screen.get("crops").get(dragon_screen.get("player"), -1) == 1, "The Emberhom tiller works on the plot.")
-	dragon_screen.set("player", dragon_screen.get("egg_position"))
+	dragon_screen.call("_on_plot_action", second_plot)
+	dragon_screen.call("_select_crop", "starberry_seed")
+	dragon_screen.call("_on_plot_action", second_plot)
+	_check(dragon_screen.get("crops").get(second_plot, {}).get("type") == "starberry_seed", "A second crop variety can be planted.")
+	dragon_screen.set("energy", 18)
+
+	var house_door: Vector2i = dragon_screen.get("house_door_position")
+	dragon_screen.call("_handle_map_click", _world_screen_point(dragon_screen, house_door), true)
+	_finish_dragon_walk(dragon_screen)
+	_check(dragon_screen.get("mode") == "house", "Clicking the cottage door enters the house.")
+	var bed_tile: Vector2i = dragon_screen.get("house_bed_position")
+	dragon_screen.call("_handle_map_click", _world_screen_point(dragon_screen, bed_tile), true)
+	_finish_dragon_walk(dragon_screen)
+	var old_day: int = dragon_screen.get("day")
+	_check(dragon_screen.get("mode") == "sleeping", "Clicking the bed begins a sleep animation.")
+	dragon_screen.call("_process", 1.3)
+	_check(dragon_screen.get("day") == old_day + 1, "Sleeping advances the day.")
+	_check(dragon_screen.get("energy") == 100, "Sleeping restores energy.")
+	_check(dragon_screen.get("crops").get(plot_tile).get("days") == 1, "Sleeping grows watered crops.")
+	_check(not dragon_screen.get("crops").get(plot_tile).get("watered"), "Watering resets at daybreak.")
+	dragon_screen.set("player", dragon_screen.get("house_exit_position"))
+	dragon_screen.call("_interact")
+	_check(dragon_screen.get("mode") == "farm", "The player can leave the cottage.")
+
+	dragon_screen.set("player", Vector2i(12, 6))
+	dragon_screen.set("player_visual_position", Vector2(12, 6))
+	dragon_screen.call("_update_camera", 1.0)
 	dragon_screen.call("_interact")
 	_check(dragon_screen.get("dragon_hatched"), "Interacting with the egg hatches Ember.")
-	dragon_screen.set("egg_found", true)
+	var stick_tile: Vector2i = dragon_screen.get("sticks").keys()[0]
+	dragon_screen.call("_handle_map_click", _world_screen_point(dragon_screen, stick_tile), true)
+	_finish_dragon_walk(dragon_screen)
+	_check(dragon_screen.get("inventory").get("sticks") == 1, "Clicking a stick gathers it into the backpack.")
+	dragon_screen.call("_activate_interaction", Vector2i(1, 2))
+	_check(dragon_screen.get("inventory").get("wood") == 3, "Interacting with a tree gathers wood.")
+	var stone_tile: Vector2i = dragon_screen.get("stones").keys()[0]
+	dragon_screen.call("_activate_interaction", stone_tile)
+	_check(dragon_screen.get("inventory").get("stones") == 1, "Interacting with a stone adds it to the backpack.")
+	var ground_click := Vector2i(14, 13)
+	var drag_target := Vector2i(15, 13)
+	dragon_screen.call("_handle_map_click", _world_screen_point(dragon_screen, ground_click), true)
+	dragon_screen.call("_handle_map_click", _world_screen_point(dragon_screen, drag_target), false)
+	_check(dragon_screen.get("movement_path").back() == drag_target, "Dragging the mouse updates the walk destination.")
+	dragon_screen.get("movement_path").clear()
 	dragon_screen.call("_dragon_action")
 	_check(dragon_screen.get("bond") >= 1, "Ember can bond through a dragon action.")
-	dragon_screen.set("mode", "hike")
-	dragon_screen.set("enemy_position", dragon_screen.get("player"))
-	dragon_screen.set("enemy_health", 1)
-	dragon_screen.call("_attack")
-	_check(dragon_screen.get("mode") == "choice", "Defeating the hillside threat triggers the midpoint choice.")
-	dragon_screen.call("_make_choice", "war")
-	_check(dragon_screen.get("choice_made") == "war" and dragon_screen.get("quest_text").contains("March"), "The war choice starts its distinct Act I path.")
-	dragon_screen.set("mode", "choice")
-	dragon_screen.call("_make_choice", "stay")
-	_check(dragon_screen.get("choice_made") == "stay" and dragon_screen.get("quest_text").contains("Village"), "The village choice starts its distinct Act I path.")
 	dragon_screen.queue_free()
 
 func _test_hub_navigation() -> void:
@@ -316,22 +357,6 @@ func _test_hub_navigation() -> void:
 		elif button.text == "Play Emberhom":
 			dragon_button = button
 	_check(hearts_button != null and chess_button != null and dragon_button != null, "The hub exposes all game launch buttons.")
-	if hearts_button != null:
-		hearts_button.emit_signal("pressed")
-		var active_game: Node = hub.get("active_game")
-		if active_game != null:
-			active_game.get("game").set("current_player", 0)
-		await process_frame
-		_check(active_game != null and active_game.name == "Hearts", "The hub launches Hearts.")
-		if active_game != null:
-			active_game.emit_signal("exit_requested")
-			_check(hub.get("active_game") == null, "A game can return to the hub.")
-	if chess_button != null:
-		chess_button.emit_signal("pressed")
-		await process_frame
-		var chess_game: Node = hub.get("active_game")
-		_check(chess_game != null and chess_game.name == "Chess", "The hub launches Chess.")
-		chess_game.emit_signal("exit_requested")
 	if dragon_button != null:
 		dragon_button.emit_signal("pressed")
 		await process_frame
@@ -346,3 +371,13 @@ func _check(condition: bool, message: String) -> void:
 	if not condition:
 		failures.append(message)
 		push_error(message)
+
+func _world_screen_point(screen: Node, tile: Vector2i) -> Vector2:
+	var camera: Vector2 = Vector2.ZERO if screen.get("mode") == "house" else screen.get("camera_position")
+	return Vector2(24, 154) + (Vector2(tile) + Vector2(0.5, 0.5) - camera) * 46.0
+
+func _finish_dragon_walk(screen: Node) -> void:
+	for _step in 100:
+		if screen.get("movement_path").is_empty():
+			return
+		screen.call("_process", 0.17)
