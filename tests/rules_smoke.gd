@@ -267,6 +267,12 @@ func _test_game_scenes() -> void:
 	root.add_child(dragon_screen)
 	await process_frame
 	_check(is_instance_valid(dragon_screen), "Emberhom screen instantiates.")
+	var animation_start: float = dragon_screen.get("animation_time")
+	dragon_screen.set("player", Vector2i(3, 5))
+	dragon_screen.call("_process", 0.1)
+	_check(dragon_screen.get("animation_time") > animation_start, "Emberhom scenery animation advances.")
+	_check(dragon_screen.get("player_visual_position").x > 2.0, "Emberhom movement eases between tiles.")
+	dragon_screen.set("player", Vector2i(2, 5))
 	dragon_screen.call("_interact")
 	await process_frame
 	_check(dragon_screen.get("crops").size() == 9, "Emberhom creates a 3x3 farming plot.")
@@ -319,7 +325,6 @@ func _test_hub_navigation() -> void:
 		_check(active_game != null and active_game.name == "Hearts", "The hub launches Hearts.")
 		if active_game != null:
 			active_game.emit_signal("exit_requested")
-			await process_frame
 			_check(hub.get("active_game") == null, "A game can return to the hub.")
 	if chess_button != null:
 		chess_button.emit_signal("pressed")
@@ -327,7 +332,6 @@ func _test_hub_navigation() -> void:
 		var chess_game: Node = hub.get("active_game")
 		_check(chess_game != null and chess_game.name == "Chess", "The hub launches Chess.")
 		chess_game.emit_signal("exit_requested")
-		await process_frame
 	if dragon_button != null:
 		dragon_button.emit_signal("pressed")
 		await process_frame
@@ -335,10 +339,8 @@ func _test_hub_navigation() -> void:
 		_check(dragon_game != null and dragon_game.name == "DragonFarm", "The hub launches Emberhom.")
 		if dragon_game != null:
 			dragon_game.emit_signal("exit_requested")
-			await process_frame
 			_check(hub.get("active_game") == null, "Emberhom returns cleanly to the hub.")
 	hub.queue_free()
-	await process_frame
 
 func _check(condition: bool, message: String) -> void:
 	if not condition:
