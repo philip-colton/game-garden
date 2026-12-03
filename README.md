@@ -4,7 +4,7 @@ An original, modular collection of classic games and future adventures, built wi
 
 - **Hearts:** one human player against three bots; follow suit, avoid hearts and the queen of spades, and shoot the moon. The optional passing phase is not included yet.
 - **Chess:** local two-player play with legal move checks, check, checkmate, stalemate, and automatic queen promotion. Castling and en passant are not implemented yet.
-- **Emberhom:** a top-down farming and dragon adventure with a 32×24 scrolling map, cottage and animated bed, three crops, gathering, inventory, and mouse or keyboard controls. Its procedural visuals include an animated player and dragon, swaying crops, a cottage, forests, river, and mountain scenery.
+- **Emberhom:** a top-down farming and dragon adventure with a 32×24 scrolling map, cottage and animated bed, three crops, gathering, inventory, and mouse or keyboard controls. Its original 2.5D treatment adds an oblique, layered landscape, depth-scaled characters and trees, and warm ambient lighting.
 
 The interface uses Godot controls and original colors/layouts; it does not depend on third-party art or game content.
 
