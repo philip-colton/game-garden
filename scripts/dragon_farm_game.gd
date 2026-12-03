@@ -15,12 +15,16 @@ const LEAF := Color("#3d6652")
 const LEAF_LIGHT := Color("#64835a")
 const WATER := Color("#5c9292")
 
-const TILE_SIZE := 46
+const TILE_SIZE := 38
+const TILE_SHEAR := 10.0
 const MAP_WIDTH := 32
 const MAP_HEIGHT := 24
 const MAP_VIEW_TILES := Vector2i(16, 10)
 const MAP_VIEW_PIXELS := Vector2(736, 460)
 const MAP_OFFSET := Vector2(24, 154)
+const MAP_PROJECTION_MARGIN := Vector2(14, 40)
+const HOUSE_INTERIOR_ORIGIN := Vector2(88, 194)
+const VISIBLE_WORLD_WIDTH := MAP_VIEW_TILES.x + TILE_SHEAR / TILE_SIZE * MAP_VIEW_TILES.y
 const WALK_STEP_SECONDS := 0.16
 const WALK_SPEED := 7.0
 const DIRECTIONS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
@@ -448,9 +452,12 @@ func _handle_map_click(screen_position: Vector2, allow_interaction: bool) -> voi
 		return
 	var tile: Vector2i
 	if mode == "house":
-		tile = Vector2i(floori((screen_position.x - MAP_OFFSET.x) / TILE_SIZE), floori((screen_position.y - MAP_OFFSET.y) / TILE_SIZE))
+		tile = Vector2i(floori((screen_position.x - HOUSE_INTERIOR_ORIGIN.x) / TILE_SIZE), floori((screen_position.y - HOUSE_INTERIOR_ORIGIN.y) / TILE_SIZE))
 	else:
-		var world_tile := camera_position + (screen_position - MAP_OFFSET) / TILE_SIZE
+		var map_position := screen_position - MAP_OFFSET - MAP_PROJECTION_MARGIN
+		var world_y := camera_position.y + map_position.y / TILE_SIZE
+		var world_x := camera_position.x + (map_position.x - (world_y - camera_position.y) * TILE_SHEAR) / TILE_SIZE
+		var world_tile := Vector2(world_x, world_y)
 		tile = Vector2i(floori(world_tile.x), floori(world_tile.y))
 	if not _is_in_bounds(tile):
 		return
@@ -706,7 +713,7 @@ func _advance_day() -> void:
 
 func _update_camera(weight: float) -> void:
 	var target := Vector2(player_visual_position.x - MAP_VIEW_TILES.x * 0.5, player_visual_position.y - MAP_VIEW_TILES.y * 0.5)
-	target = target.clamp(Vector2.ZERO, Vector2(MAP_WIDTH - MAP_VIEW_TILES.x, MAP_HEIGHT - MAP_VIEW_TILES.y))
+	target = target.clamp(Vector2.ZERO, Vector2(MAP_WIDTH - VISIBLE_WORLD_WIDTH, MAP_HEIGHT - MAP_VIEW_TILES.y))
 	camera_position = camera_position.lerp(target, clampf(weight, 0.0, 1.0))
 
 func _attack() -> void:
@@ -840,7 +847,7 @@ func _draw() -> void:
 		return
 	var offset := MAP_OFFSET
 	var start_x := maxi(0, floori(camera_position.x))
-	var end_x := mini(MAP_WIDTH, ceili(camera_position.x + MAP_VIEW_TILES.x) + 1)
+	var end_x := mini(MAP_WIDTH, ceili(camera_position.x + VISIBLE_WORLD_WIDTH) + 1)
 	var start_y := maxi(0, floori(camera_position.y))
 	var end_y := mini(MAP_HEIGHT, ceili(camera_position.y + MAP_VIEW_TILES.y) + 1)
 	for y in range(start_y, end_y):
@@ -852,9 +859,10 @@ func _draw() -> void:
 	_draw_river(offset)
 	_draw_cottage(offset)
 	_draw_fence(offset)
-	_draw_trees(offset)
+	_draw_trees(offset, false)
 	_draw_meadow_details(offset)
 	_draw_resource_nodes(offset)
+	_draw_ambient_lighting(offset)
 
 	for y in range(plot_origin.y, plot_origin.y + plot_size.y):
 		for x in range(plot_origin.x, plot_origin.x + plot_size.x):
@@ -870,6 +878,7 @@ func _draw() -> void:
 	if mode == "hike" and not boss_defeated:
 		_draw_wraith(offset)
 	_draw_player_and_companion(offset)
+	_draw_trees(offset, true)
 	_draw_world_clips()
 
 func _draw_tile(offset: Vector2, tile: Vector2i) -> void:
@@ -887,10 +896,23 @@ func _draw_tile(offset: Vector2, tile: Vector2i) -> void:
 		color = Color("#777d69")
 	if _in_plot(tile):
 		color = SOIL
-	var position := _world_point(offset, Vector2(tile))
-	draw_rect(Rect2(position, Vector2(TILE_SIZE - 2, TILE_SIZE - 2)), color)
+	var top_left := _world_point(offset, Vector2(tile))
+	var top_right := _world_point(offset, Vector2(tile) + Vector2.RIGHT)
+	var bottom_left := _world_point(offset, Vector2(tile) + Vector2.DOWN)
+	var bottom_right := _world_point(offset, Vector2(tile) + Vector2.ONE)
+	var terrain_tint := color.lightened(0.06) if (tile.x + tile.y) % 2 == 0 else color
+	_polygon([top_left, top_right, bottom_right, bottom_left], terrain_tint)
+	draw_line(top_left, top_right, color.lightened(0.12), 1.3, true)
+	draw_line(top_left, bottom_left, color.lightened(0.08), 1.0, true)
+	draw_line(bottom_left, bottom_right, color.darkened(0.12), 1.3, true)
 	if _in_plot(tile):
-		draw_rect(Rect2(position + Vector2(3, 3), Vector2(TILE_SIZE - 8, TILE_SIZE - 8)), Color("#805f43"), false, 1.0)
+		var inset := Vector2(4, 4)
+		_polygon([
+			top_left + inset,
+			top_right + Vector2(-4, 4),
+			bottom_right - inset,
+			bottom_left + Vector2(4, -4)
+		], Color("#805f43"))
 
 func _draw_trail(offset: Vector2) -> void:
 	var path := PackedVector2Array([
@@ -953,13 +975,26 @@ func _draw_mountains(offset: Vector2) -> void:
 
 func _draw_cottage(offset: Vector2) -> void:
 	var base := _world_point(offset, Vector2(4.5, 4.1))
+	_draw_ellipse(base + Vector2(5, 59), Vector2(47, 11), Color("#273d32", 0.26))
 	draw_rect(Rect2(base + Vector2(-35, 0), Vector2(70, 56)), Color("#b78158"))
 	draw_rect(Rect2(base + Vector2(-29, 7), Vector2(58, 45)), Color("#d3ac75"))
+	_polygon([
+		base + Vector2(35, 7),
+		base + Vector2(43, 13),
+		base + Vector2(43, 55),
+		base + Vector2(35, 56)
+	], Color("#9a694e"))
 	_polygon([
 		base + Vector2(-43, 7),
 		base + Vector2(0, -38),
 		base + Vector2(43, 7)
 	], Color("#694a42"))
+	_polygon([
+		base + Vector2(0, -38),
+		base + Vector2(43, 7),
+		base + Vector2(35, 7),
+		base + Vector2(0, -28)
+	], Color("#513d3d"))
 	draw_rect(Rect2(base + Vector2(-6, -27), Vector2(12, 22)), WOOD)
 	for puff in 3:
 		var phase := animation_time * 2.0 + puff * 1.7
@@ -999,25 +1034,34 @@ func _fence_post(position: Vector2, color: Color) -> void:
 	draw_rect(Rect2(position - Vector2(2, 6), Vector2(4, 13)), WOOD)
 	draw_rect(Rect2(position - Vector2(3, 8), Vector2(6, 3)), color)
 
-func _draw_trees(offset: Vector2) -> void:
+func _draw_trees(offset: Vector2, foreground: bool) -> void:
 	for tree_tile in TREE_TILES:
 		var center := _world_point(offset, Vector2(tree_tile) + Vector2(0.5, 0.5))
 		if not _is_tile_visible(tree_tile):
 			continue
+		if foreground != (tree_tile.y >= player_visual_position.y):
+			continue
+		var depth_scale := lerpf(0.82, 1.16, float(tree_tile.y) / MAP_HEIGHT)
+		draw_set_transform(center, 0.0, Vector2.ONE * depth_scale)
 		if removed_trees.has(tree_tile):
-			draw_rect(Rect2(center + Vector2(-9, 2), Vector2(18, 8)), WOOD)
+			_draw_ellipse(Vector2(1, 8), Vector2(13, 5), Color("#273d32", 0.28))
+			draw_rect(Rect2(Vector2(-9, 2), Vector2(18, 8)), WOOD)
 			for ring in 3:
-				draw_line(center + Vector2(-6 + ring * 4, 4), center + Vector2(-6 + ring * 4, 8), Color("#c59b67"), 1.0)
+				draw_line(Vector2(-6 + ring * 4, 4), Vector2(-6 + ring * 4, 8), Color("#c59b67"), 1.0)
 		else:
-			_draw_tree(center, int(posmod(tree_tile.x + tree_tile.y, 2)))
+			_draw_tree(Vector2.ZERO, int(posmod(tree_tile.x + tree_tile.y, 2)))
+		draw_set_transform(Vector2.ZERO)
 
 func _draw_tree(center: Vector2, variant: int) -> void:
+	_draw_ellipse(center + Vector2(8, 15), Vector2(22, 8), Color("#273d32", 0.3))
 	draw_rect(Rect2(center + Vector2(-4, 2), Vector2(8, 19)), WOOD)
+	draw_rect(Rect2(center + Vector2(-1, 3), Vector2(3, 17)), Color("#9a7250"))
 	var canopy := LEAF if variant == 0 else LEAF_LIGHT
-	draw_circle(center + Vector2(-5, -4), 12.0, Color("#345743"))
-	draw_circle(center + Vector2(6, -6), 13.0, canopy)
-	draw_circle(center + Vector2(0, -13), 12.0, Color("#53784f"))
-	draw_circle(center + Vector2(-4, -15), 4.0, Color("#779260", 0.8))
+	draw_circle(center + Vector2(-5, -4), 14.0, Color("#345743"))
+	draw_circle(center + Vector2(7, -7), 15.0, canopy)
+	draw_circle(center + Vector2(0, -15), 14.0, Color("#53784f"))
+	draw_circle(center + Vector2(-4, -17), 5.0, Color("#779260", 0.8))
+	draw_circle(center + Vector2(4, -9), 4.0, Color("#8ba26a", 0.75))
 
 func _draw_meadow_details(offset: Vector2) -> void:
 	for index in 144:
@@ -1070,15 +1114,28 @@ func _draw_resource_nodes(offset: Vector2) -> void:
 			continue
 		var point := _world_point(offset, Vector2(tile) + Vector2(0.5, 0.5))
 		var bob := sin(animation_time * 2.0 + tile.x) * 1.5
+		_draw_ellipse(point + Vector2(0, 7), Vector2(9, 4), Color("#273d32", 0.25))
 		draw_line(point + Vector2(-7, 4 + bob), point + Vector2(5, -4 + bob), WOOD, 4.0, true)
 		draw_line(point + Vector2(-5, -4 + bob), point + Vector2(7, 4 + bob), Color("#a98155"), 3.0, true)
 	for tile in stones.keys():
 		if not _is_tile_visible(tile):
 			continue
 		var point := _world_point(offset, Vector2(tile) + Vector2(0.5, 0.5))
+		_draw_ellipse(point + Vector2(1, 7), Vector2(10, 4), Color("#273d32", 0.25))
 		draw_circle(point, 8.0, Color("#777d78"))
 		draw_circle(point + Vector2(-2, -2), 3.0, Color("#b4b8aa"))
 		draw_circle(point + Vector2(5, 2), 4.0, Color("#92978d"))
+
+func _draw_ambient_lighting(offset: Vector2) -> void:
+	var sun_glow := Vector2(MAP_OFFSET.x + MAP_VIEW_PIXELS.x * 0.86, MAP_OFFSET.y + 44)
+	draw_circle(sun_glow, 165.0, Color("#f0d998", 0.025))
+	draw_circle(sun_glow, 92.0, Color("#f0d998", 0.025))
+	var porch_light := _world_point(offset, Vector2(house_door_position) + Vector2(0.5, 0.5))
+	draw_circle(porch_light, 44.0, Color("#ffc879", 0.045))
+	draw_circle(porch_light, 22.0, Color("#ffc879", 0.045))
+	if dragon_hatched:
+		var hero_ground := _world_point(offset, player_visual_position + Vector2(0.5, 0.5))
+		draw_circle(hero_ground + Vector2(-11, 6), 23.0, Color("#f3a761", 0.035))
 
 func _draw_world_clips() -> void:
 	draw_rect(Rect2(Vector2(0, 0), Vector2(size.x, MAP_OFFSET.y)), INK)
@@ -1089,39 +1146,49 @@ func _draw_world_clips() -> void:
 
 func _draw_house_interior() -> void:
 	var area := Rect2(MAP_OFFSET, MAP_VIEW_PIXELS)
+	var room_origin := HOUSE_INTERIOR_ORIGIN
 	draw_rect(area, Color("#7d644d"))
 	for y in range(MAP_VIEW_TILES.y):
 		for x in range(MAP_VIEW_TILES.x):
-			var tile_position := MAP_OFFSET + Vector2(x, y) * TILE_SIZE
+			var tile_position := room_origin + Vector2(x, y) * TILE_SIZE
 			var floor_color := Color("#b98c65") if (x + y) % 2 == 0 else Color("#a77c5b")
 			draw_rect(Rect2(tile_position, Vector2(TILE_SIZE - 1, TILE_SIZE - 1)), floor_color)
-	draw_rect(Rect2(MAP_OFFSET + Vector2(0, 0), Vector2(MAP_VIEW_PIXELS.x, 40)), Color("#6a4d42"))
-	draw_rect(Rect2(MAP_OFFSET + Vector2(0, 0), Vector2(22, MAP_VIEW_PIXELS.y)), Color("#6a4d42"))
-	draw_rect(Rect2(MAP_OFFSET + Vector2(MAP_VIEW_PIXELS.x - 22, 0), Vector2(22, MAP_VIEW_PIXELS.y)), Color("#6a4d42"))
-	var rug := Rect2(MAP_OFFSET + Vector2(4.2, 4.8) * TILE_SIZE, Vector2(7.5, 3.2) * TILE_SIZE)
+	var room_size := Vector2(MAP_VIEW_TILES) * TILE_SIZE
+	draw_rect(Rect2(room_origin + Vector2(0, 0), Vector2(room_size.x, 26)), Color("#6a4d42"))
+	draw_rect(Rect2(room_origin + Vector2(0, 0), Vector2(22, room_size.y)), Color("#6a4d42"))
+	draw_rect(Rect2(room_origin + Vector2(room_size.x - 22, 0), Vector2(22, room_size.y)), Color("#6a4d42"))
+	draw_rect(Rect2(room_origin + Vector2(0, room_size.y - 16), Vector2(room_size.x, 16)), Color("#6a4d42"))
+	var rug := Rect2(room_origin + Vector2(4.2, 4.8) * TILE_SIZE, Vector2(7.5, 3.2) * TILE_SIZE)
 	draw_rect(rug, Color("#a55c55"))
 	draw_rect(rug.grow(-8.0), Color("#cc8571"))
-	var bed := MAP_OFFSET + (Vector2(house_bed_position) + Vector2(0.5, 0.5)) * TILE_SIZE
+	var bed := room_origin + (Vector2(house_bed_position) + Vector2(0.5, 0.5)) * TILE_SIZE
 	var bed_bob := sin(animation_time * 3.0) * 1.0 if mode == "sleeping" else 0.0
+	_draw_ellipse(bed + Vector2(0, 13), Vector2(27, 8), Color("#322d31", 0.32))
 	draw_rect(Rect2(bed + Vector2(-22, -19), Vector2(44, 38)), WOOD)
+	draw_rect(Rect2(bed + Vector2(-22, 15), Vector2(44, 5)), Color("#674833"))
 	draw_rect(Rect2(bed + Vector2(-17, -15 + bed_bob), Vector2(34, 29)), Color("#f0e5cf"))
 	draw_rect(Rect2(bed + Vector2(-17, -3 + bed_bob), Vector2(34, 17)), Color("#9b777e"))
+	draw_line(bed + Vector2(-17, 14), bed + Vector2(17, 14), Color("#644c57"), 2.0)
 	draw_rect(Rect2(bed + Vector2(-14, -12 + bed_bob), Vector2(11, 8)), PAPER)
 	draw_rect(Rect2(bed + Vector2(3, -12 + bed_bob), Vector2(11, 8)), PAPER)
 	draw_rect(Rect2(bed + Vector2(-1, -3 + bed_bob), Vector2(2, 15)), Color("#d9c2a8"))
-	var table := MAP_OFFSET + Vector2(11.5, 3.5) * TILE_SIZE
+	var table := room_origin + Vector2(11.5, 3.5) * TILE_SIZE
+	_draw_ellipse(table + Vector2(54, 60), Vector2(51, 15), Color("#322d31", 0.26))
 	draw_rect(Rect2(table, Vector2(3.0, 2.0) * TILE_SIZE), WOOD)
+	draw_rect(Rect2(table + Vector2(0, 2.0 * TILE_SIZE - 7), Vector2(3.0 * TILE_SIZE, 7)), Color("#5d4538"))
 	draw_circle(table + Vector2(24, 20), 8.0 + sin(animation_time * 3.0) * 1.5, Color("#f3c877"))
-	draw_rect(Rect2(MAP_OFFSET + Vector2(3.0, 2.5) * TILE_SIZE, Vector2(2.0, 1.3) * TILE_SIZE), Color("#91b7b0"))
-	draw_line(MAP_OFFSET + Vector2(4.0, 2.5) * TILE_SIZE, MAP_OFFSET + Vector2(4.0, 3.8) * TILE_SIZE, PAPER, 2.0)
-	draw_line(MAP_OFFSET + Vector2(3.0, 3.15) * TILE_SIZE, MAP_OFFSET + Vector2(5.0, 3.15) * TILE_SIZE, PAPER, 2.0)
-	var dresser := MAP_OFFSET + Vector2(2.0, 7.0) * TILE_SIZE
+	var window := room_origin + Vector2(3.0, 2.5) * TILE_SIZE
+	draw_rect(Rect2(window - Vector2(4, 4), Vector2(2.0, 1.3) * TILE_SIZE + Vector2(8, 8)), WOOD)
+	draw_rect(Rect2(window, Vector2(2.0, 1.3) * TILE_SIZE), Color("#91b7b0"))
+	draw_line(room_origin + Vector2(4.0, 2.5) * TILE_SIZE, room_origin + Vector2(4.0, 3.8) * TILE_SIZE, PAPER, 2.0)
+	draw_line(room_origin + Vector2(3.0, 3.15) * TILE_SIZE, room_origin + Vector2(5.0, 3.15) * TILE_SIZE, PAPER, 2.0)
+	var dresser := room_origin + Vector2(2.0, 7.0) * TILE_SIZE
 	draw_rect(Rect2(dresser, Vector2(2.4, 1.8) * TILE_SIZE), Color("#815b43"))
 	draw_line(dresser + Vector2(0, 0.9 * TILE_SIZE), dresser + Vector2(2.4 * TILE_SIZE, 0.9 * TILE_SIZE), Color("#b88a5d"), 2.0)
-	var exit_tile := MAP_OFFSET + (Vector2(house_exit_position) + Vector2(0.5, 0.5)) * TILE_SIZE
+	var exit_tile := room_origin + (Vector2(house_exit_position) + Vector2(0.5, 0.5)) * TILE_SIZE
 	draw_rect(Rect2(exit_tile + Vector2(-18, -12), Vector2(36, 24)), Color("#59423b"))
 	draw_circle(exit_tile + Vector2(8, 0), 2.0, ACCENT)
-	var hero_center := MAP_OFFSET + (player_visual_position + Vector2(0.5, 0.5)) * TILE_SIZE
+	var hero_center := room_origin + (player_visual_position + Vector2(0.5, 0.5)) * TILE_SIZE
 	if dragon_hatched:
 		_draw_dragon(hero_center + Vector2(-18, 8 + sin(animation_time * 3.0) * 2.0), animation_time * 10.0, false)
 	_draw_hero(hero_center, animation_time * 10.0, player_visual_position.distance_to(Vector2(player)) > 0.015)
@@ -1134,7 +1201,7 @@ func _draw_house_interior() -> void:
 	draw_rect(Rect2(area.position, area.size), Color("#c1ab7a"), false, 2.0)
 
 func _is_tile_visible(tile: Vector2i) -> bool:
-	return tile.x >= camera_position.x - 1 and tile.x <= camera_position.x + MAP_VIEW_TILES.x and tile.y >= camera_position.y - 1 and tile.y <= camera_position.y + MAP_VIEW_TILES.y
+	return tile.x >= camera_position.x - 1 and tile.x <= camera_position.x + VISIBLE_WORLD_WIDTH and tile.y >= camera_position.y - 1 and tile.y <= camera_position.y + MAP_VIEW_TILES.y
 
 func _is_river_tile(tile: Vector2i) -> bool:
 	return tile.y >= 19 and tile.x >= 11 and tile.x <= 31 and not (tile.x == 18 or tile.x == 19)
@@ -1173,14 +1240,17 @@ func _draw_player_and_companion(offset: Vector2) -> void:
 	var walking := player_visual_position.distance_to(Vector2(player)) > 0.015
 	var bob := sin(phase * 2.0) * 2.0 if walking else sin(animation_time * 2.0) * 0.8
 	var player_center := _world_point(offset, player_visual_position + Vector2(0.5, 0.5)) + Vector2(0, bob)
+	var depth_scale := lerpf(0.86, 1.16, clampf(player_visual_position.y / MAP_HEIGHT, 0.0, 1.0))
+	draw_set_transform(player_center, 0.0, Vector2.ONE * depth_scale)
 	if dragon_hatched:
 		var dragon_offset := -player_facing * 19.0 + Vector2(0, 8.0 + sin(animation_time * 4.0) * 2.0)
-		_draw_dragon(player_center + dragon_offset, phase, walking)
+		_draw_dragon(dragon_offset, phase, walking)
 	if dragon_breath_timer > 0.0 and dragon_hatched:
-		_draw_breath(player_center)
-	_draw_hero(player_center, phase, walking)
+		_draw_breath(Vector2.ZERO)
+	_draw_hero(Vector2.ZERO, phase, walking)
 	if interaction_animation_timer > 0.0:
-		_draw_interaction_effect(player_center)
+		_draw_interaction_effect(Vector2.ZERO)
+	draw_set_transform(Vector2.ZERO)
 
 func _draw_interaction_effect(center: Vector2) -> void:
 	var progress := 1.0 - interaction_animation_timer / 0.8
@@ -1201,7 +1271,7 @@ func _draw_interaction_effect(center: Vector2) -> void:
 				draw_circle(sparkle, 2.0 * (1.0 - progress * 0.5), ACCENT)
 
 func _draw_hero(center: Vector2, phase: float, walking: bool) -> void:
-	draw_rect(Rect2(center + Vector2(-10, 12), Vector2(20, 5)), Color("#273d32", 0.6))
+	_draw_ellipse(center + Vector2(0, 15), Vector2(12, 5), Color("#273d32", 0.36))
 	var stride := sin(phase) * 3.0 if walking else 0.0
 	draw_line(center + Vector2(-4, 7), center + Vector2(-5 + stride, 15), Color("#423a42"), 4.0, true)
 	draw_line(center + Vector2(4, 7), center + Vector2(5 - stride, 15), Color("#423a42"), 4.0, true)
@@ -1279,7 +1349,11 @@ func _polygon(points: Array[Vector2], color: Color) -> void:
 	draw_colored_polygon(packed_points, color)
 
 func _world_point(offset: Vector2, tile_position: Vector2) -> Vector2:
-	return offset + (tile_position - camera_position) * TILE_SIZE
+	var camera_relative := tile_position - camera_position
+	return offset + MAP_PROJECTION_MARGIN + Vector2(
+		camera_relative.x * TILE_SIZE + camera_relative.y * TILE_SHEAR,
+		camera_relative.y * TILE_SIZE
+	)
 
 func _is_tree_tile(tile: Vector2i) -> bool:
 	return TREE_TILES.has(tile)

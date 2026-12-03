@@ -373,8 +373,12 @@ func _check(condition: bool, message: String) -> void:
 		push_error(message)
 
 func _world_screen_point(screen: Node, tile: Vector2i) -> Vector2:
-	var camera: Vector2 = Vector2.ZERO if screen.get("mode") == "house" else screen.get("camera_position")
-	return Vector2(24, 154) + (Vector2(tile) + Vector2(0.5, 0.5) - camera) * 46.0
+	var tile_center := Vector2(tile) + Vector2(0.5, 0.5)
+	if screen.get("mode") == "house":
+		return Vector2(88, 194) + tile_center * 38.0
+	var camera: Vector2 = screen.get("camera_position")
+	var relative := tile_center - camera
+	return Vector2(24, 154) + Vector2(14, 40) + Vector2(relative.x * 38.0 + relative.y * 10.0, relative.y * 38.0)
 
 func _finish_dragon_walk(screen: Node) -> void:
 	for _step in 100:
