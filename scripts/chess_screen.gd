@@ -3,7 +3,6 @@ extends Control
 signal exit_requested
 
 const ChessGameScript = preload("res://scripts/chess_game.gd")
-
 const INK := Color("#172728")
 const PAPER := Color("#f3eddf")
 const MUTED := Color("#b7c8bb")
@@ -16,10 +15,12 @@ const PIECES := {
 	"k": "♚", "q": "♛", "r": "♜", "b": "♝", "n": "♞", "p": "♟"
 }
 
-var game := ChessGameScript.new()
+var game = ChessGameScript.new()
 var board_grid: GridContainer
 var status_label: Label
+var opponent_selector: OptionButton
 var square_buttons: Array[Button] = []
+var play_vs_computer := false
 
 func _ready() -> void:
 	_build_screen()
@@ -61,6 +62,12 @@ func _build_screen() -> void:
 	status_label.add_theme_font_size_override("font_size", 18)
 	status_label.add_theme_color_override("font_color", PAPER)
 	page.add_child(status_label)
+	opponent_selector = OptionButton.new()
+	opponent_selector.add_item("Local two-player")
+	opponent_selector.add_item("Play vs computer")
+	opponent_selector.item_selected.connect(_on_opponent_mode_selected)
+	opponent_selector.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	page.add_child(opponent_selector)
 
 	var board_holder := CenterContainer.new()
 	board_holder.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -124,8 +131,17 @@ func _refresh_board() -> void:
 		button.disabled = game.game_over
 
 func _on_square_pressed(square: Vector2i) -> void:
+	if play_vs_computer and not game.white_to_move:
+		return
 	if game.selected_from.x >= 0 and game.legal_moves_from(game.selected_from).has(square):
-		game.make_move(game.selected_from, square)
+		var origin: Vector2i = game.selected_from
+		var piece: String = game.board[origin.y][origin.x]
+		var captured_piece: String = game.board[square.y][square.x]
+		if piece.to_lower() == "p" and square == game.en_passant_target and square.x != origin.x:
+			captured_piece = game.board[origin.y][square.x]
+		if game.make_move(origin, square) and play_vs_computer and not game.white_to_move and not game.game_over:
+			_play_computer_turn(_move_feedback("You", origin, square, captured_piece))
+			return
 	else:
 		var piece: String = game.board[square.y][square.x]
 		if piece != "." and (piece == piece.to_upper()) == game.white_to_move:
@@ -134,9 +150,34 @@ func _on_square_pressed(square: Vector2i) -> void:
 			game.selected_from = Vector2i(-1, -1)
 	_refresh_board()
 
+func _on_opponent_mode_selected(index: int) -> void:
+	play_vs_computer = index == 1
+	_on_restart()
+
 func _on_restart() -> void:
 	game.reset()
+	if play_vs_computer:
+		game.result_text = "White to move. You are White; Black is the computer."
 	_refresh_board()
+
+func _play_computer_turn(human_feedback: String) -> void:
+	if not play_vs_computer or game.white_to_move or game.game_over:
+		return
+	var move: Dictionary = game.computer_move()
+	_refresh_board()
+	if move.is_empty():
+		return
+	var computer_feedback := _move_feedback("Computer", move["from"], move["to"], move["captured_piece"])
+	status_label.text = "%s. %s. %s" % [human_feedback, computer_feedback, game.result_text]
+
+func _move_feedback(actor: String, origin: Vector2i, destination: Vector2i, captured_piece: String) -> String:
+	var feedback := "%s played %s-%s" % [actor, _square_name(origin), _square_name(destination)]
+	if captured_piece != ".":
+		feedback += " (captures)"
+	return feedback
+
+func _square_name(square: Vector2i) -> String:
+	return "%s%d" % [FILES[square.x], 8 - square.y]
 
 func _square_style(color: Color) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()

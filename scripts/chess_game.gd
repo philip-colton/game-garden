@@ -99,6 +99,54 @@ func make_move(origin: Vector2i, destination: Vector2i) -> bool:
 		result_text = "Checkmate — %s wins." % ("Black" if white_to_move else "White") if _king_in_check(board, white_to_move) else "Stalemate — draw."
 	return true
 
+func computer_move() -> Dictionary:
+	if white_to_move or game_over:
+		return {}
+	var best_score := -100000
+	var best_moves: Array[Dictionary] = []
+	for y in 8:
+		for x in 8:
+			var origin := Vector2i(x, y)
+			var piece: String = board[y][x]
+			if piece == "." or _is_white(piece):
+				continue
+			for destination in legal_moves_from(origin):
+				var captured_piece: String = board[destination.y][destination.x]
+				if piece.to_lower() == "p" and destination == en_passant_target and destination.x != origin.x:
+					captured_piece = board[origin.y][destination.x]
+				var score := 3 - absi(destination.x - 3) - absi(destination.y - 3)
+				if captured_piece != ".":
+					score += _piece_value(captured_piece) * 10 - _piece_value(piece)
+				if piece == "p" and destination.y == 7:
+					score += 80
+				var move := {"from": origin, "to": destination, "captured_piece": captured_piece}
+				if score > best_score:
+					best_score = score
+					best_moves = [move]
+				elif score == best_score:
+					best_moves.append(move)
+	if best_moves.is_empty():
+		return {}
+	var chosen: Dictionary = best_moves[randi_range(0, best_moves.size() - 1)]
+	if not make_move(chosen["from"], chosen["to"]):
+		push_error("Chess computer selected a move that the rules engine rejected.")
+		return {}
+	return chosen
+
+func _piece_value(piece: String) -> int:
+	match piece.to_lower():
+		"p":
+			return 1
+		"n", "b":
+			return 3
+		"r":
+			return 5
+		"q":
+			return 9
+		"k":
+			return 100
+	return 0
+
 func _has_legal_move(for_white: bool) -> bool:
 	var original_turn := white_to_move
 	white_to_move = for_white

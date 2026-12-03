@@ -3,8 +3,8 @@ extends Control
 signal exit_requested
 
 const HeartsGameScript = preload("res://scripts/hearts_game.gd")
+const HeartsPlayingCardScript = preload("res://scripts/playing_card.gd")
 
-const INK := Color("#172728")
 const PAPER := Color("#f3eddf")
 const MUTED := Color("#b7c8bb")
 const FELT := Color("#22553f")
@@ -23,6 +23,8 @@ var hand_row: HFlowContainer
 var pass_button: Button
 var round_button: Button
 var last_trick_notice := ""
+var last_completed_trick: Array[Dictionary] = []
+var opponent_hand_cards: Array = []
 var selected_passing_cards: Array[Dictionary] = []
 
 func _ready() -> void:
@@ -176,12 +178,9 @@ func _refresh(animate_play: bool = false, animate_deal: bool = false) -> void:
 		child.queue_free()
 	for i in game.cards_for(0).size():
 		var card: Dictionary = game.cards_for(0)[i]
-		var button := Button.new()
-		button.text = _card_text(card)
-		button.custom_minimum_size = Vector2(64, 82)
-		button.add_theme_font_size_override("font_size", 17)
-		var color: Color = RED if card["suit"] == "H" or card["suit"] == "D" else INK
-		button.add_theme_color_override("font_color", color)
+		var button: Button = HeartsPlayingCardScript.new()
+		button.set_card(card)
+		button.custom_minimum_size = CARD_SIZE
 		var card_color := Color("#e8bf72") if selected_passing_cards.has(card) else Color("#f3eddf")
 		button.add_theme_stylebox_override("normal", _card_style(card_color))
 		button.add_theme_stylebox_override("hover", _card_style(Color("#fff8e9")))
@@ -204,7 +203,7 @@ func _render_opponent_hands(animate_deal: bool) -> void:
 	for player in range(1, 4):
 		var count: int = game.cards_for(player).size()
 		for index in count:
-			var card := HeartsPlayingCard.new()
+			var card: Button = HeartsPlayingCardScript.new()
 			card.set_back()
 			card.custom_minimum_size = BACK_SIZE
 			card.disabled = true
@@ -248,7 +247,7 @@ func _render_trick(plays: Array[Dictionary], animate_last: bool) -> void:
 	var center := trick_cards_layer.size / 2
 	for index in plays.size():
 		var play: Dictionary = plays[index]
-		var card := HeartsPlayingCard.new()
+		var card: Button = HeartsPlayingCardScript.new()
 		card.set_card(play["card"])
 		card.custom_minimum_size = card_size
 		card.add_theme_font_size_override("font_size", 18)
@@ -282,8 +281,8 @@ func _animate_hand_deal() -> void:
 	var deal_index := 0
 	var cards_dealt := 0
 	for card_index in game.cards_for(0).size():
-		for offset in range(1, HeartsGame.PLAYER_COUNT + 1):
-			var player: int = (game.dealer + offset) % HeartsGame.PLAYER_COUNT
+		for offset in range(1, HeartsGameScript.PLAYER_COUNT + 1):
+			var player: int = (game.dealer + offset) % HeartsGameScript.PLAYER_COUNT
 			if card_index >= cards_by_player[player].size():
 				continue
 			var card := cards_by_player[player][card_index] as Control
@@ -343,7 +342,7 @@ func _on_card_pressed(card: Dictionary) -> void:
 			selected_passing_cards.append(card)
 		_refresh()
 		return
-	var result := game.play_card(card)
+	var result := _play_card(card)
 	if not result["played"]:
 		return
 	_record_trick_notice(result)
@@ -378,6 +377,29 @@ func _record_trick_notice(result: Dictionary) -> void:
 	var points: int = result["points"]
 	var score_note := " · %d points collected" % points if points > 0 else " · no points"
 	last_trick_notice = "%s takes the trick%s." % [game.player_names[winner], score_note]
+
+func _play_card(card: Dictionary) -> Dictionary:
+	var previous_trick: Array[Dictionary] = []
+	for play in game.trick:
+		previous_trick.append(play.duplicate(true))
+	var result: Dictionary = game.play_card(card)
+	if not result["played"]:
+		return result
+	last_completed_trick.clear()
+	if result["trick_complete"]:
+		previous_trick.append({
+			"player": result["player"],
+			"card": result["card"].duplicate()
+		})
+		last_completed_trick = previous_trick
+	return result
+
+func _clear_completed_trick() -> void:
+	await get_tree().create_timer(0.62).timeout
+	if not is_inside_tree() or not game.trick.is_empty():
+		return
+	last_completed_trick.clear()
+	_refresh()
 
 func _score_text() -> String:
 	var parts: Array[String] = []

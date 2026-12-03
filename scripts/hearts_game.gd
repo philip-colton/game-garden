@@ -17,6 +17,7 @@ var hearts_broken := false
 var round_over := false
 var match_over := false
 var match_winner := -1
+var dealer := -1
 var rounds_dealt := 0
 var passing_phase := false
 var pass_direction := "left"
