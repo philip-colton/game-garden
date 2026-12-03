@@ -4,7 +4,7 @@ An original, modular collection of classic games and future adventures, built wi
 
 - **Hearts:** one human player against three bots; follow suit, avoid hearts and the queen of spades, and shoot the moon. The optional passing phase is not included yet.
 - **Chess:** local two-player play with legal move checks, check, checkmate, stalemate, and automatic queen promotion. Castling and en passant are not implemented yet.
-- **Emberhom:** a top-down farming and dragon adventure with a 32×24 scrolling map, cottage and animated bed, three crops, gathering, inventory, and mouse or keyboard controls. Its original 2.5D treatment adds an oblique, layered landscape, depth-scaled characters and trees, and warm ambient lighting.
+- **Emberhom:** a top-down farming and dragon adventure with a 32×24 scrolling map, cottage and animated bed, three crops, gathering, and continuous mouse or keyboard movement. Its original 2.5D treatment uses a seamless oblique landscape, depth-scaled characters and trees, layered shadows, and warm lighting; the satchel and settings include an adjustable procedural ambient score.
 
 The interface uses Godot controls and original colors/layouts; it does not depend on third-party art or game content.
 
@@ -14,7 +14,7 @@ The interface uses Godot controls and original colors/layouts; it does not depen
 2. Open `project.godot` in Godot, or run `godot --path .` from this folder.
 3. Choose Hearts, Chess, or Emberhom from the Game Garden hub.
 
-Run the headless rule and scene smoke tests with Godot 4.5.1 using `godot --headless --path . --script res://tests/rules_smoke.gd`. The smoke suite covers the card and chess rules plus Emberhom movement, farming, inventory, gathering, and sleep.
+Run the headless rule and scene smoke tests with Godot 4.5.1 using `godot --headless --path . --script res://tests/rules_smoke.gd`. The smoke suite covers the card and chess rules plus Emberhom movement, farming, inventory/settings, gathering, and sleep.
 
 ## Project layout
 

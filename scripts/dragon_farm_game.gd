@@ -25,9 +25,14 @@ const MAP_OFFSET := Vector2(24, 154)
 const MAP_PROJECTION_MARGIN := Vector2(14, 40)
 const HOUSE_INTERIOR_ORIGIN := Vector2(88, 194)
 const VISIBLE_WORLD_WIDTH := MAP_VIEW_TILES.x + TILE_SHEAR / TILE_SIZE * MAP_VIEW_TILES.y
-const WALK_STEP_SECONDS := 0.16
-const WALK_SPEED := 7.0
+const WALK_SPEED := 4.4
 const DIRECTIONS := [Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT]
+const PATH_DIRECTIONS := [
+	Vector2i.UP, Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT,
+	Vector2i(-1, -1), Vector2i(1, -1), Vector2i(1, 1), Vector2i(-1, 1)
+]
+const MUSIC_CHORD_ROOTS := [130.81, 110.0, 174.61, 146.83]
+const MUSIC_MELODY := [392.0, 440.0, 523.25, 440.0, 349.23, 392.0, 440.0, 392.0]
 const CROP_DATA := {
 	"sunseed": {"seed": "sunseed", "produce": "sunseed_crop", "days": 2, "yield": 1},
 	"moonroot_seed": {"seed": "moonroot_seed", "produce": "moonroot", "days": 3, "yield": 1},
@@ -49,6 +54,7 @@ const TREE_TILES := [
 var player := Vector2i(4, 6)
 var player_visual_position := Vector2(4, 6)
 var player_facing := Vector2.RIGHT
+var player_is_moving := false
 var plot_origin := Vector2i(5, 7)
 var plot_size := Vector2i(4, 3)
 var house_door_position := Vector2i(4, 5)
@@ -89,7 +95,6 @@ var animation_time := 0.0
 var day := 1
 var energy := 100
 var sleep_timer := 0.0
-var move_timer := 0.0
 var movement_path: Array[Vector2i] = []
 var pending_interaction := Vector2i(-1, -1)
 var mouse_dragging := false
@@ -98,6 +103,12 @@ var camera_position := Vector2.ZERO
 var interaction_animation_timer := 0.0
 var interaction_animation_kind := ""
 var house_door_animation_timer := 0.0
+var music_enabled := true
+var music_volume := 0.46
+var music_time := 0.0
+var music_available := true
+var music_player: AudioStreamPlayer
+var music_playback: AudioStreamGeneratorPlayback
 var status_text := "Till a 3x3 patch, then plant and water."
 var quest_text := "1. Prepare the homestead"
 
@@ -107,7 +118,13 @@ var tool_label: Label
 var choice_panel: PanelContainer
 var choice_text: Label
 var inventory_label: Label
+var inventory_details_label: Label
+var inventory_panel: PanelContainer
+var settings_panel: PanelContainer
 var day_label: Label
+var music_button: CheckButton
+var music_settings_button: CheckButton
+var music_volume_label: Label
 
 func _ready() -> void:
 	player_visual_position = Vector2(player)
@@ -118,6 +135,7 @@ func _ready() -> void:
 	_update_camera(1.0)
 	set_process(true)
 	_build_screen()
+	_setup_music()
 	queue_redraw()
 
 func _build_screen() -> void:
@@ -138,6 +156,22 @@ func _build_screen() -> void:
 	title.add_theme_font_size_override("font_size", 24)
 	title.add_theme_color_override("font_color", ACCENT)
 	top.add_child(title)
+	var action_spacer := Control.new()
+	action_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top.add_child(action_spacer)
+	var inventory_button := Button.new()
+	inventory_button.text = "Satchel · I"
+	inventory_button.pressed.connect(_toggle_inventory)
+	top.add_child(inventory_button)
+	var settings_button := Button.new()
+	settings_button.text = "Settings · Esc"
+	settings_button.pressed.connect(_toggle_settings)
+	top.add_child(settings_button)
+	music_button = CheckButton.new()
+	music_button.text = "Music"
+	music_button.button_pressed = music_enabled
+	music_button.toggled.connect(_set_music_enabled)
+	top.add_child(music_button)
 
 	quest_label = _ui_label("", 16, PAPER)
 	quest_label.position = Vector2(24, 70)
@@ -234,7 +268,85 @@ func _build_screen() -> void:
 	stay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stay.pressed.connect(func(): _make_choice("stay"))
 	buttons.add_child(stay)
+	_build_inventory_panel()
+	_build_settings_panel()
 	_refresh_ui()
+
+func _build_inventory_panel() -> void:
+	inventory_panel = PanelContainer.new()
+	inventory_panel.position = Vector2(150, 195)
+	inventory_panel.size = Vector2(620, 420)
+	inventory_panel.visible = false
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#263b39", 0.97)
+	style.border_color = Color("#bca474")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(18)
+	style.content_margin_left = 28
+	style.content_margin_top = 22
+	style.content_margin_right = 28
+	style.content_margin_bottom = 22
+	inventory_panel.add_theme_stylebox_override("panel", style)
+	add_child(inventory_panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 14)
+	inventory_panel.add_child(column)
+	var title := _ui_label("YOUR SATCHEL", 23, ACCENT)
+	column.add_child(title)
+	inventory_details_label = _ui_label("", 17, PAPER)
+	inventory_details_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	inventory_details_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(inventory_details_label)
+	var close := Button.new()
+	close.text = "Close  ·  I"
+	close.pressed.connect(_toggle_inventory)
+	column.add_child(close)
+
+func _build_settings_panel() -> void:
+	settings_panel = PanelContainer.new()
+	settings_panel.position = Vector2(185, 175)
+	settings_panel.size = Vector2(550, 455)
+	settings_panel.visible = false
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color("#263b39", 0.97)
+	style.border_color = Color("#bca474")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(18)
+	style.content_margin_left = 28
+	style.content_margin_top = 22
+	style.content_margin_right = 28
+	style.content_margin_bottom = 22
+	settings_panel.add_theme_stylebox_override("panel", style)
+	add_child(settings_panel)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 12)
+	settings_panel.add_child(column)
+	column.add_child(_ui_label("SETTINGS", 23, ACCENT))
+	music_settings_button = CheckButton.new()
+	music_settings_button.text = "Ambient music"
+	music_settings_button.button_pressed = music_enabled
+	music_settings_button.toggled.connect(_set_music_enabled)
+	column.add_child(music_settings_button)
+	music_volume_label = _ui_label("", 15, PAPER)
+	column.add_child(music_volume_label)
+	var volume_slider := HSlider.new()
+	volume_slider.min_value = 0.0
+	volume_slider.max_value = 1.0
+	volume_slider.step = 0.05
+	volume_slider.value = music_volume
+	volume_slider.custom_minimum_size = Vector2(420, 28)
+	volume_slider.value_changed.connect(_set_music_volume)
+	column.add_child(volume_slider)
+	var fullscreen := CheckButton.new()
+	fullscreen.text = "Fullscreen window"
+	fullscreen.button_pressed = DisplayServer.get_name() != "headless" and DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	fullscreen.toggled.connect(_set_fullscreen)
+	column.add_child(fullscreen)
+	column.add_child(_ui_label("WASD / arrows move · click to walk · drag to guide\nI opens your satchel · Esc opens settings\n1-4 choose tools · E interact · Space Ember", 14, MUTED))
+	var close := Button.new()
+	close.text = "Close  ·  Esc"
+	close.pressed.connect(_toggle_settings)
+	column.add_child(close)
 
 func _panel_color() -> Color:
 	return Color("#243738")
@@ -246,20 +358,103 @@ func _ui_label(text: String, size: int, color: Color) -> Label:
 	label.add_theme_color_override("font_color", color)
 	return label
 
+func _setup_music() -> void:
+	if DisplayServer.get_name() == "headless":
+		music_available = false
+		return
+	var stream := AudioStreamGenerator.new()
+	stream.mix_rate = 22050.0
+	stream.buffer_length = 0.6
+	music_player = AudioStreamPlayer.new()
+	music_player.stream = stream
+	add_child(music_player)
+	_set_music_volume(music_volume)
+	_set_music_enabled(music_enabled)
+
+func _set_music_enabled(enabled: bool) -> void:
+	music_enabled = enabled
+	if is_instance_valid(music_button) and music_button.button_pressed != enabled:
+		music_button.set_pressed_no_signal(enabled)
+	if is_instance_valid(music_settings_button) and music_settings_button.button_pressed != enabled:
+		music_settings_button.set_pressed_no_signal(enabled)
+	if not is_instance_valid(music_player):
+		return
+	if not music_available:
+		return
+	if enabled:
+		if not music_player.playing:
+			music_player.play()
+			music_playback = music_player.get_stream_playback() as AudioStreamGeneratorPlayback
+	else:
+		music_player.stop()
+		music_playback = null
+
+func _set_music_volume(value: float) -> void:
+	music_volume = clampf(value, 0.0, 1.0)
+	if is_instance_valid(music_player):
+		music_player.volume_db = -60.0 if music_volume <= 0.0 else linear_to_db(music_volume)
+	if is_instance_valid(music_volume_label):
+		music_volume_label.text = "Music volume  ·  %d%%" % roundi(music_volume * 100.0)
+
+func _set_fullscreen(enabled: bool) -> void:
+	var window_mode := DisplayServer.WINDOW_MODE_FULLSCREEN if enabled else DisplayServer.WINDOW_MODE_WINDOWED
+	DisplayServer.window_set_mode(window_mode)
+
+func _toggle_inventory() -> void:
+	inventory_panel.visible = not inventory_panel.visible
+	settings_panel.visible = false
+	_refresh_ui()
+
+func _toggle_settings() -> void:
+	settings_panel.visible = not settings_panel.visible
+	inventory_panel.visible = false
+	_refresh_ui()
+
+func _fill_music_buffer() -> void:
+	if not music_enabled or not is_instance_valid(music_player):
+		return
+	if music_playback == null:
+		music_playback = music_player.get_stream_playback() as AudioStreamGeneratorPlayback
+	if music_playback == null:
+		return
+	var available_frames := music_playback.get_frames_available()
+	for _frame in available_frames:
+		var chord_index := int(music_time / 8.0) % 4
+		var root_frequency: float = MUSIC_CHORD_ROOTS[chord_index]
+		var pad := sin(TAU * root_frequency * music_time) * 0.34
+		pad += sin(TAU * root_frequency * 1.5 * music_time) * 0.2
+		pad += sin(TAU * root_frequency * 2.0 * music_time) * 0.12
+		var note_age := fposmod(music_time, 2.5)
+		var melody_index := int(music_time / 2.5) % 8
+		var melody_frequency: float = MUSIC_MELODY[melody_index]
+		var melody := sin(TAU * melody_frequency * note_age) * exp(-note_age * 2.8) * 0.36 if note_age < 1.2 else 0.0
+		var swell := 0.65 + sin(TAU * music_time / 13.0) * 0.12
+		var sample := clampf((pad * 0.1 + melody * 0.12) * swell, -0.18, 0.18)
+		var pan := sin(TAU * music_time / 19.0) * 0.08
+		music_playback.push_frame(Vector2(sample * (1.0 - pan), sample * (1.0 + pan)))
+		music_time += 1.0 / 22050.0
+
 func _process(delta: float) -> void:
 	animation_time += delta
-	player_visual_position = player_visual_position.move_toward(Vector2(player), delta * WALK_SPEED)
-	if mode == "farm" or mode == "hike":
-		_update_camera(1.0 - exp(-delta * 6.0))
 	if mode == "sleeping":
 		sleep_timer -= delta
 		if sleep_timer <= 0.0:
 			_advance_day()
-	elif not movement_path.is_empty():
-		move_timer += delta
-		if move_timer >= WALK_STEP_SECONDS:
-			move_timer = 0.0
-			_advance_path()
+		player_is_moving = false
+	elif not inventory_panel.visible and not settings_panel.visible:
+		var keyboard_direction := _keyboard_direction()
+		if keyboard_direction != Vector2.ZERO and (mode == "farm" or mode == "hike" or mode == "house"):
+			movement_path.clear()
+			pending_interaction = Vector2i(-1, -1)
+			_move_player_continuously(keyboard_direction, delta)
+		elif not movement_path.is_empty():
+			_advance_path(delta)
+		else:
+			player_is_moving = false
+	else:
+		player_is_moving = false
+	if mode == "farm" or mode == "hike":
+		_update_camera(1.0 - exp(-delta * 6.0))
 	if dragon_cooldown > 0.0:
 		dragon_cooldown = maxf(0.0, dragon_cooldown - delta)
 		_refresh_ui()
@@ -269,6 +464,7 @@ func _process(delta: float) -> void:
 		interaction_animation_timer = maxf(0.0, interaction_animation_timer - delta)
 	if house_door_animation_timer > 0.0:
 		house_door_animation_timer = maxf(0.0, house_door_animation_timer - delta)
+	_fill_music_buffer()
 	queue_redraw()
 
 func _input(event: InputEvent) -> void:
@@ -287,23 +483,24 @@ func _input(event: InputEvent) -> void:
 		return
 	if not event is InputEventKey or not event.pressed or event.echo or mode == "sleeping":
 		return
+	if event.keycode == KEY_I:
+		_toggle_inventory()
+		return
+	if event.keycode == KEY_ESCAPE:
+		if inventory_panel.visible:
+			inventory_panel.visible = false
+		elif settings_panel.visible:
+			settings_panel.visible = false
+		else:
+			settings_panel.visible = true
+		return
+	if inventory_panel.visible or settings_panel.visible:
+		return
 	if mode == "choice" or mode == "ending":
 		return
-
-	var direction := Vector2i.ZERO
-	if event.is_action_pressed("ui_left") or event.keycode == KEY_A:
-		direction = Vector2i(-1, 0)
-	elif event.is_action_pressed("ui_right") or event.keycode == KEY_D:
-		direction = Vector2i(1, 0)
-	elif event.is_action_pressed("ui_up") or event.keycode == KEY_W:
-		direction = Vector2i(0, -1)
-	elif event.is_action_pressed("ui_down") or event.keycode == KEY_S:
-		direction = Vector2i(0, 1)
-
-	if direction != Vector2i.ZERO:
+	if event.keycode in [KEY_A, KEY_D, KEY_W, KEY_S, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN]:
 		movement_path.clear()
 		pending_interaction = Vector2i(-1, -1)
-		_try_move(direction)
 	else:
 		match event.keycode:
 			KEY_1:
@@ -323,6 +520,41 @@ func _input(event: InputEvent) -> void:
 
 	_refresh_ui()
 	queue_redraw()
+
+func _keyboard_direction() -> Vector2:
+	var direction := Vector2.ZERO
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		direction.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		direction.x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		direction.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		direction.y += 1.0
+	return direction.normalized() if direction.length_squared() > 0.0 else Vector2.ZERO
+
+func _move_player_continuously(direction: Vector2, delta: float) -> void:
+	if direction == Vector2.ZERO or delta <= 0.0:
+		player_is_moving = false
+		return
+	player_facing = direction.normalized()
+	var movement := player_facing * WALK_SPEED * delta
+	var moved := false
+	var horizontal := Vector2(player_visual_position.x + movement.x, player_visual_position.y)
+	if _can_occupy(horizontal):
+		player_visual_position.x = horizontal.x
+		moved = true
+	var vertical := Vector2(player_visual_position.x, player_visual_position.y + movement.y)
+	if _can_occupy(vertical):
+		player_visual_position.y = vertical.y
+		moved = true
+	player = Vector2i(floori(player_visual_position.x), floori(player_visual_position.y))
+	player_is_moving = moved
+	_check_trail_entry()
+
+func _can_occupy(position: Vector2) -> bool:
+	var tile := Vector2i(floori(position.x), floori(position.y))
+	return _is_in_bounds(tile) and not _is_blocked(tile)
 
 func _interact() -> void:
 	if mode == "house":
@@ -445,7 +677,7 @@ func _select_tool(tool_id: int) -> void:
 		_refresh_ui()
 
 func _handle_map_click(screen_position: Vector2, allow_interaction: bool) -> void:
-	if mode == "choice" or mode == "ending" or mode == "sleeping":
+	if mode == "choice" or mode == "ending" or mode == "sleeping" or inventory_panel.visible or settings_panel.visible:
 		return
 	var view_rect := Rect2(MAP_OFFSET, MAP_VIEW_PIXELS)
 	if not view_rect.has_point(screen_position):
@@ -485,7 +717,7 @@ func _plan_walk(goal: Vector2i) -> void:
 		pending_interaction = Vector2i(-1, -1)
 		return
 	movement_path = _find_path(player, goal)
-	move_timer = 0.0
+	player_is_moving = not movement_path.is_empty()
 	if movement_path.is_empty():
 		if goal == player:
 			_arrive_at_destination()
@@ -507,10 +739,13 @@ func _find_path(start: Vector2i, goal: Vector2i) -> Array[Vector2i]:
 		cursor_index += 1
 		if current == goal:
 			break
-		for direction: Vector2i in DIRECTIONS:
+		for direction: Vector2i in PATH_DIRECTIONS:
 			var next_tile: Vector2i = current + direction
 			if not _is_in_bounds(next_tile) or _is_blocked(next_tile) or visited.has(next_tile):
 				continue
+			if direction.x != 0 and direction.y != 0:
+				if _is_blocked(current + Vector2i(direction.x, 0)) or _is_blocked(current + Vector2i(0, direction.y)):
+					continue
 			visited[next_tile] = true
 			previous[next_tile] = current
 			queue.append(next_tile)
@@ -556,29 +791,32 @@ func _nearest_open_tile(target: Vector2i) -> Vector2i:
 			best_path = path
 	return best
 
-func _advance_path() -> void:
+func _advance_path(delta: float) -> void:
 	if movement_path.is_empty():
+		player_is_moving = false
 		return
-	var next_tile: Vector2i = movement_path.pop_front()
-	var direction: Vector2i = next_tile - player
-	player_facing = Vector2(direction)
-	player = next_tile
-	_check_trail_entry()
+	var next_tile: Vector2i = movement_path[0]
+	var target := Vector2(next_tile)
+	var difference := target - player_visual_position
+	var distance := difference.length()
+	if distance <= 0.001:
+		player_visual_position = target
+		player = next_tile
+		movement_path.pop_front()
+	else:
+		player_facing = difference.normalized()
+		var travel := minf(distance, WALK_SPEED * delta)
+		_move_player_continuously(difference.normalized(), travel / WALK_SPEED)
+		if distance <= travel + 0.001:
+			player_visual_position = target
+			player = next_tile
+			movement_path.pop_front()
 	if movement_path.is_empty():
+		player_is_moving = false
 		_arrive_at_destination()
-
-func _try_move(direction: Vector2i) -> void:
-	if mode == "house":
-		var house_destination := player + direction
-		if house_destination.x >= 5 and house_destination.x <= 10 and house_destination.y >= 3 and house_destination.y <= 9:
-			player = house_destination
-			player_facing = Vector2(direction)
-		return
-	var destination := player + direction
-	if _is_in_bounds(destination) and not _is_blocked(destination):
-		player = destination
-		player_facing = Vector2(direction)
-		_check_trail_entry()
+	else:
+		player_is_moving = true
+	_check_trail_entry()
 
 func _check_trail_entry() -> void:
 	if player.x >= 24 and egg_found and mode == "farm":
@@ -672,6 +910,7 @@ func _enter_house() -> void:
 	movement_path.clear()
 	player = Vector2i(8, 7)
 	player_visual_position = Vector2(player)
+	player_is_moving = false
 	house_door_animation_timer = 0.5
 	status_text = "Home at last. Click the bed or walk up and press E to sleep."
 	_refresh_ui()
@@ -681,6 +920,7 @@ func _leave_house() -> void:
 	mode = "farm"
 	player = house_return_position
 	player_visual_position = Vector2(player)
+	player_is_moving = false
 	_update_camera(1.0)
 	status_text = "The morning air smells like rain and warm bread."
 	_refresh_ui()
@@ -803,6 +1043,8 @@ func _refresh_ui() -> void:
 	day_label.text = "DAY %d  ·  %s  ·  ENERGY %d/100" % [day, location_text, energy]
 	tool_label.text = "Tool: %s   Seed: %s   Bond: %d" % [tool_names[selected_tool], _crop_short_name(selected_crop), bond]
 	inventory_label.text = _inventory_text()
+	if is_instance_valid(inventory_details_label):
+		inventory_details_label.text = _inventory_detail_text()
 	for item in find_children("*", "Button", true, false):
 		var button := item as Button
 		if button.text == _crop_short_name(selected_crop):
@@ -839,6 +1081,16 @@ func _inventory_text() -> String:
 		inventory.get("stones", 0)
 	]
 
+func _inventory_detail_text() -> String:
+	var growing_crops := 0
+	for crop in crops.values():
+		if not _crop_is_ready(crop):
+			growing_crops += 1
+	return "%s\n\nCrops growing: %d\nCarried seeds can be planted in any prepared garden tile. Water them daily, then sleep to advance growth." % [
+		_inventory_text(),
+		growing_crops
+	]
+
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), INK)
 	if mode == "house" or mode == "sleeping":
@@ -846,14 +1098,7 @@ func _draw() -> void:
 		_draw_world_clips()
 		return
 	var offset := MAP_OFFSET
-	var start_x := maxi(0, floori(camera_position.x))
-	var end_x := mini(MAP_WIDTH, ceili(camera_position.x + VISIBLE_WORLD_WIDTH) + 1)
-	var start_y := maxi(0, floori(camera_position.y))
-	var end_y := mini(MAP_HEIGHT, ceili(camera_position.y + MAP_VIEW_TILES.y) + 1)
-	for y in range(start_y, end_y):
-		for x in range(start_x, end_x):
-			var tile := Vector2i(x, y)
-			_draw_tile(offset, tile)
+	_draw_terrain(offset)
 	_draw_mountains(offset)
 	_draw_trail(offset)
 	_draw_river(offset)
@@ -869,7 +1114,8 @@ func _draw() -> void:
 			var tile := Vector2i(x, y)
 			if tilled_soil.has(tile) and not crops.has(tile):
 				var tilled_center := _world_point(offset, Vector2(tile) + Vector2(0.5, 0.5))
-				draw_rect(Rect2(tilled_center + Vector2(-14, -9), Vector2(28, 18)), Color("#533d31"))
+				_draw_ellipse(tilled_center + Vector2(0, 7), Vector2(16, 8), Color("#533d31"))
+				draw_line(tilled_center + Vector2(-10, 4), tilled_center + Vector2(9, -2), Color("#8c6849"), 1.4, true)
 			if crops.has(tile):
 				_draw_crop(offset, tile, crops[tile])
 
@@ -881,38 +1127,48 @@ func _draw() -> void:
 	_draw_trees(offset, true)
 	_draw_world_clips()
 
-func _draw_tile(offset: Vector2, tile: Vector2i) -> void:
-	var color := LIGHT_GREEN
-	var variation: int = posmod(tile.x * 7 + tile.y * 11, 7)
-	if variation == 0:
-		color = Color("#879d70")
-	elif variation == 1:
-		color = Color("#91a477")
-	if tile.x >= 12 and tile.x < 23:
-		color = Color("#768568") if variation % 2 == 0 else Color("#82906b")
-	if tile.y >= 14:
-		color = Color("#71846a")
-	if tile.x >= 23:
-		color = Color("#777d69")
-	if _in_plot(tile):
-		color = SOIL
-	var top_left := _world_point(offset, Vector2(tile))
-	var top_right := _world_point(offset, Vector2(tile) + Vector2.RIGHT)
-	var bottom_left := _world_point(offset, Vector2(tile) + Vector2.DOWN)
-	var bottom_right := _world_point(offset, Vector2(tile) + Vector2.ONE)
-	var terrain_tint := color.lightened(0.06) if (tile.x + tile.y) % 2 == 0 else color
-	_polygon([top_left, top_right, bottom_right, bottom_left], terrain_tint)
-	draw_line(top_left, top_right, color.lightened(0.12), 1.3, true)
-	draw_line(top_left, bottom_left, color.lightened(0.08), 1.0, true)
-	draw_line(bottom_left, bottom_right, color.darkened(0.12), 1.3, true)
-	if _in_plot(tile):
-		var inset := Vector2(4, 4)
-		_polygon([
-			top_left + inset,
-			top_right + Vector2(-4, 4),
-			bottom_right - inset,
-			bottom_left + Vector2(4, -4)
-		], Color("#805f43"))
+func _draw_terrain(offset: Vector2) -> void:
+	_polygon([
+		_world_point(offset, Vector2(0, 0)),
+		_world_point(offset, Vector2(MAP_WIDTH, 0)),
+		_world_point(offset, Vector2(MAP_WIDTH, MAP_HEIGHT)),
+		_world_point(offset, Vector2(0, MAP_HEIGHT))
+	], Color("#91a477"))
+	_polygon([
+		_world_point(offset, Vector2(10, 0)),
+		_world_point(offset, Vector2(23, 0)),
+		_world_point(offset, Vector2(24, 5)),
+		_world_point(offset, Vector2(22, 10)),
+		_world_point(offset, Vector2(23, 16)),
+		_world_point(offset, Vector2(18, 18)),
+		_world_point(offset, Vector2(13, 16)),
+		_world_point(offset, Vector2(11, 11)),
+		_world_point(offset, Vector2(12, 6))
+	], Color("#87936e"))
+	_polygon([
+		_world_point(offset, Vector2(22, 0)),
+		_world_point(offset, Vector2(MAP_WIDTH, 0)),
+		_world_point(offset, Vector2(MAP_WIDTH, 17)),
+		_world_point(offset, Vector2(29, 19)),
+		_world_point(offset, Vector2(25, 16)),
+		_world_point(offset, Vector2(23, 10))
+	], Color("#7d846c"))
+	_polygon([
+		_world_point(offset, Vector2(4.5, 6.7)),
+		_world_point(offset, Vector2(9.4, 6.6)),
+		_world_point(offset, Vector2(9.7, 10.1)),
+		_world_point(offset, Vector2(8.7, 10.6)),
+		_world_point(offset, Vector2(4.6, 10.2)),
+		_world_point(offset, Vector2(4.1, 8.3))
+	], Color("#806447"))
+	for index in 42:
+		var tile := Vector2i(posmod(index * 17 + 3, MAP_WIDTH), posmod(index * 11 + 5, MAP_HEIGHT))
+		if not _is_tile_visible(tile) or _is_tree_tile(tile) or _is_river_tile(tile) or _in_plot(tile):
+			continue
+		var center := _world_point(offset, Vector2(tile) + Vector2(0.5, 0.5))
+		var patch_size := Vector2(12 + posmod(index, 9), 4 + posmod(index, 5))
+		var patch_color := Color("#bac18c", 0.07) if index % 2 == 0 else Color("#586f57", 0.055)
+		_draw_ellipse(center, patch_size, patch_color)
 
 func _draw_trail(offset: Vector2) -> void:
 	var path := PackedVector2Array([
@@ -1093,7 +1349,7 @@ func _draw_crop(offset: Vector2, tile: Vector2i, crop: Dictionary) -> void:
 			crop_color = Color("#db8f9b")
 	var height := 7.0 + stage * 4.0
 	if stage == 0:
-		draw_rect(Rect2(center + Vector2(-12, -9), Vector2(24, 18)), Color("#533d31"))
+		_draw_ellipse(center + Vector2(0, 7), Vector2(16, 8), Color("#533d31"))
 		if crop["watered"]:
 			draw_circle(center + Vector2(0, -6), 2.0, WATER)
 		return
@@ -1148,12 +1404,14 @@ func _draw_house_interior() -> void:
 	var area := Rect2(MAP_OFFSET, MAP_VIEW_PIXELS)
 	var room_origin := HOUSE_INTERIOR_ORIGIN
 	draw_rect(area, Color("#7d644d"))
-	for y in range(MAP_VIEW_TILES.y):
-		for x in range(MAP_VIEW_TILES.x):
-			var tile_position := room_origin + Vector2(x, y) * TILE_SIZE
-			var floor_color := Color("#b98c65") if (x + y) % 2 == 0 else Color("#a77c5b")
-			draw_rect(Rect2(tile_position, Vector2(TILE_SIZE - 1, TILE_SIZE - 1)), floor_color)
 	var room_size := Vector2(MAP_VIEW_TILES) * TILE_SIZE
+	draw_rect(Rect2(room_origin, room_size), Color("#b58a64"))
+	for plank in range(1, MAP_VIEW_TILES.y):
+		var plank_y := room_origin.y + plank * TILE_SIZE
+		draw_line(Vector2(room_origin.x, plank_y), Vector2(room_origin.x + room_size.x, plank_y), Color("#8f674d", 0.6), 1.5)
+	for knot in 12:
+		var knot_position := room_origin + Vector2(posmod(knot * 19 + 6, MAP_VIEW_TILES.x) * TILE_SIZE + 15, posmod(knot * 7 + 4, MAP_VIEW_TILES.y) * TILE_SIZE + 12)
+		_draw_ellipse(knot_position, Vector2(5, 1.5), Color("#825d49", 0.22))
 	draw_rect(Rect2(room_origin + Vector2(0, 0), Vector2(room_size.x, 26)), Color("#6a4d42"))
 	draw_rect(Rect2(room_origin + Vector2(0, 0), Vector2(22, room_size.y)), Color("#6a4d42"))
 	draw_rect(Rect2(room_origin + Vector2(room_size.x - 22, 0), Vector2(22, room_size.y)), Color("#6a4d42"))
@@ -1191,7 +1449,7 @@ func _draw_house_interior() -> void:
 	var hero_center := room_origin + (player_visual_position + Vector2(0.5, 0.5)) * TILE_SIZE
 	if dragon_hatched:
 		_draw_dragon(hero_center + Vector2(-18, 8 + sin(animation_time * 3.0) * 2.0), animation_time * 10.0, false)
-	_draw_hero(hero_center, animation_time * 10.0, player_visual_position.distance_to(Vector2(player)) > 0.015)
+	_draw_hero(hero_center, animation_time * 10.0, player_is_moving)
 	if mode == "sleeping":
 		var darkness := clampf(1.0 - sleep_timer / 1.25, 0.0, 0.72)
 		draw_rect(area, Color("#202b42", darkness))
@@ -1237,7 +1495,7 @@ func _draw_wraith(offset: Vector2) -> void:
 
 func _draw_player_and_companion(offset: Vector2) -> void:
 	var phase := animation_time * 10.0
-	var walking := player_visual_position.distance_to(Vector2(player)) > 0.015
+	var walking := player_is_moving
 	var bob := sin(phase * 2.0) * 2.0 if walking else sin(animation_time * 2.0) * 0.8
 	var player_center := _world_point(offset, player_visual_position + Vector2(0.5, 0.5)) + Vector2(0, bob)
 	var depth_scale := lerpf(0.86, 1.16, clampf(player_visual_position.y / MAP_HEIGHT, 0.0, 1.0))
