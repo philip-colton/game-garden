@@ -1,0 +1,176 @@
+extends SceneTree
+
+const HeartsGameScript = preload("res://scripts/hearts_game.gd")
+const ChessGameScript = preload("res://scripts/chess_game.gd")
+
+var failures: Array[String] = []
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	_test_hearts_round()
+	_test_chess_checkmate_and_promotion()
+	await _test_game_scenes()
+	await _test_hub_navigation()
+	if failures.is_empty():
+		print("Game Garden smoke tests passed.")
+		quit(0)
+	else:
+		push_error("%d Game Garden smoke test(s) failed." % failures.size())
+		quit(1)
+
+func _test_hearts_round() -> void:
+	var game = HeartsGameScript.new()
+	_check(game.hands.size() == 4, "Hearts deals four hands.")
+	for turn in range(52):
+		if game.round_over:
+			break
+		var player: int = game.current_player
+		var hand_size: int = game.hands[player].size()
+		var legal: Array = game.legal_cards(player)
+		_check(not legal.is_empty(), "Hearts always offers a legal card.")
+		if legal.is_empty():
+			return
+
+		if game.trick.is_empty() and game.tricks_played == 0:
+			_check(legal.size() == 1 and legal[0]["suit"] == "C" and legal[0]["rank"] == 2, "Two of clubs starts the first trick.")
+		elif not game.trick.is_empty():
+			var lead_suit: String = game.trick[0]["card"]["suit"]
+			var can_follow := false
+			for card in game.hands[player]:
+				if card["suit"] == lead_suit:
+					can_follow = true
+					break
+			if can_follow:
+				for card in legal:
+					_check(card["suit"] == lead_suit, "Hearts requires following suit when possible.")
+
+		var result: Dictionary = game.play_card(legal[0])
+		_check(result["played"], "A legal Hearts card is accepted.")
+		_check(game.hands[player].size() == hand_size - 1, "Played Hearts cards leave the hand.")
+
+	_check(game.round_over, "A Hearts round ends after all 13 tricks.")
+	_check(game.tricks_played == 13, "A Hearts round contains 13 tricks.")
+	var points_total := 0
+	for score in game.round_scores:
+		points_total += score
+	_check(points_total == 26 or points_total == 78, "Hearts scoring accounts for all points, including a moon.")
+
+func _test_chess_checkmate_and_promotion() -> void:
+	var game = ChessGameScript.new()
+	_check(not game.make_move(Vector2i(4, 6), Vector2i(4, 3)), "Chess rejects an illegal pawn move.")
+	var fool_mate_moves: Array = [
+		[Vector2i(5, 6), Vector2i(5, 5)],
+		[Vector2i(4, 1), Vector2i(4, 3)],
+		[Vector2i(6, 6), Vector2i(6, 4)],
+		[Vector2i(3, 0), Vector2i(7, 4)]
+	]
+	for move in fool_mate_moves:
+		var origin: Vector2i = move[0]
+		var destination: Vector2i = move[1]
+		_check(game.legal_moves_from(origin).has(destination), "Chess permits a legal Fool's Mate move.")
+		_check(game.make_move(origin, destination), "Chess applies a legal move.")
+	_check(game.game_over and game.result_text.begins_with("Checkmate"), "Chess recognizes checkmate.")
+	_check(game.result_text.contains("Black wins"), "Chess reports the checkmate winner.")
+
+	game = ChessGameScript.new()
+	game.board = [
+		[".", ".", ".", ".", "k", ".", ".", "."],
+		["P", ".", ".", ".", ".", ".", ".", "."],
+		[".", ".", ".", ".", ".", ".", ".", "."],
+		[".", ".", ".", ".", ".", ".", ".", "."],
+		[".", ".", ".", ".", ".", ".", ".", "."],
+		[".", ".", ".", ".", ".", ".", ".", "."],
+		[".", ".", ".", ".", ".", ".", ".", "."],
+		[".", ".", ".", ".", "K", ".", ".", "."]
+	]
+	_check(game.legal_moves_from(Vector2i(0, 1)).has(Vector2i(0, 0)), "Chess permits a pawn to promote on the last rank.")
+	_check(game.make_move(Vector2i(0, 1), Vector2i(0, 0)), "Chess applies a promoting pawn move.")
+	_check(game.board[0][0] == "Q", "Chess promotes pawns to queens.")
+
+func _test_game_scenes() -> void:
+	var hearts_scene: PackedScene = load("res://scenes/games/hearts.tscn")
+	var chess_scene: PackedScene = load("res://scenes/games/chess.tscn")
+	var hearts_screen := hearts_scene.instantiate()
+	hearts_screen.get("game").set("current_player", 0)
+	root.add_child(hearts_screen)
+	await process_frame
+	_check(is_instance_valid(hearts_screen), "Hearts screen instantiates.")
+	var hearts_game_state = hearts_screen.get("game")
+	var hands: Array = hearts_game_state.get("hands")
+	hands[0] = [{"suit": "C", "rank": 2}]
+	hearts_game_state.set("tricks_played", 0)
+	hearts_game_state.set("hearts_broken", false)
+	hearts_screen.call("_refresh")
+	await process_frame
+	var hand_row: HFlowContainer = hearts_screen.get("hand_row")
+	_check(hand_row.get_child_count() == 1, "Hearts shows the player's cards as controls.")
+	if hand_row.get_child_count() == 1:
+		var two_clubs: Button = hand_row.get_child(0)
+		_check(two_clubs.text == "2\n♣" and not two_clubs.disabled, "The playable Hearts card is enabled and labeled.")
+		two_clubs.emit_signal("pressed")
+		_check(hands[0].is_empty(), "Clicking a Hearts card plays it.")
+		_check(hearts_game_state.get("trick").size() == 1, "The Hearts trick records the played card.")
+	hearts_game_state.set("current_player", 0)
+	hearts_screen.queue_free()
+
+	var chess_screen := chess_scene.instantiate()
+	root.add_child(chess_screen)
+	await process_frame
+	_check(is_instance_valid(chess_screen), "Chess screen instantiates.")
+	var chess_game_state = chess_screen.get("game")
+	var square_buttons: Array = chess_screen.get("square_buttons")
+	_check(square_buttons.size() == 64, "Chess displays all 64 board squares.")
+	if square_buttons.size() == 64:
+		square_buttons[52].emit_signal("pressed")
+		_check(chess_game_state.get("selected_from") == Vector2i(4, 6), "Clicking a chess piece selects it.")
+		square_buttons[36].emit_signal("pressed")
+		_check(chess_game_state.get("board")[4][4] == "P", "Clicking a highlighted destination moves the piece.")
+		_check(not chess_game_state.get("white_to_move"), "A chess move updates the turn.")
+		for item in chess_screen.find_children("*", "Button", true, false):
+			var button := item as Button
+			if button.text == "New game":
+				button.emit_signal("pressed")
+				break
+		_check(chess_game_state.get("board")[6][4] == "P" and chess_game_state.get("white_to_move"), "New game restores the starting position.")
+	chess_screen.queue_free()
+
+func _test_hub_navigation() -> void:
+	var hub_scene: PackedScene = load("res://scenes/main.tscn")
+	var hub := hub_scene.instantiate()
+	root.add_child(hub)
+	await process_frame
+
+	var hearts_button: Button
+	var chess_button: Button
+	for item in hub.find_children("*", "Button", true, false):
+		var button := item as Button
+		if button.text == "Play Hearts":
+			hearts_button = button
+		elif button.text == "Play Chess":
+			chess_button = button
+	_check(hearts_button != null and chess_button != null, "The hub exposes both game launch buttons.")
+	if hearts_button != null:
+		hearts_button.emit_signal("pressed")
+		var active_game: Node = hub.get("active_game")
+		if active_game != null:
+			active_game.get("game").set("current_player", 0)
+		await process_frame
+		_check(active_game != null and active_game.name == "Hearts", "The hub launches Hearts.")
+		if active_game != null:
+			active_game.emit_signal("exit_requested")
+			await process_frame
+			_check(hub.get("active_game") == null, "A game can return to the hub.")
+	if chess_button != null:
+		chess_button.emit_signal("pressed")
+		await process_frame
+		var chess_game: Node = hub.get("active_game")
+		_check(chess_game != null and chess_game.name == "Chess", "The hub launches Chess.")
+	hub.queue_free()
+	await process_frame
+
+func _check(condition: bool, message: String) -> void:
+	if not condition:
+		failures.append(message)
+		push_error(message)
