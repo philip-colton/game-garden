@@ -2,8 +2,9 @@
 
 An original, modular collection of classic games and future adventures, built with Godot 4. The starter hub includes:
 
-- **Hearts:** one human player against three bots; pass three cards left, right, or across on the first three hands, then hold on the fourth. Follow suit, avoid hearts and the queen of spades, and shoot the moon.
-- **Chess:** local two-player play with legal move checks, castling, en passant, check, checkmate, stalemate, and automatic queen promotion.
+- **Hearts:** one human player against three bots; follow suit, avoid hearts and the queen of spades, and shoot the moon. The optional passing phase is not included yet.
+- **Chess:** local two-player play with legal move checks, check, checkmate, stalemate, and automatic queen promotion. Castling and en passant are not implemented yet.
+- **Emberhom:** a playable 30-minute-slice draft combining a small farm, dragon egg and hatching, a hillside encounter, and the choice to go to war or defend the village.
 
 The interface uses Godot controls and original colors/layouts; it does not depend on third-party art or game content.
 
@@ -11,7 +12,7 @@ The interface uses Godot controls and original colors/layouts; it does not depen
 
 1. Install Godot 4.3 or newer from [godotengine.org](https://godotengine.org/download/).
 2. Open `project.godot` in Godot, or run `godot --path .` from this folder.
-3. Choose Hearts or Chess from the Game Garden hub.
+3. Choose Hearts, Chess, or Emberhom from the Game Garden hub.
 
 Run the headless rule and scene smoke tests with Godot 4.5.1 using `godot --headless --path . --script res://tests/rules_smoke.gd`. The smoke suite covers Hearts passing and Chess special-move legality.
 

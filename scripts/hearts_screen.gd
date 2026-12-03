@@ -2,6 +2,8 @@ extends Control
 
 signal exit_requested
 
+const HeartsGameScript = preload("res://scripts/hearts_game.gd")
+
 const INK := Color("#172728")
 const PAPER := Color("#f3eddf")
 const MUTED := Color("#b7c8bb")
@@ -10,7 +12,7 @@ const GREEN := Color("#31534a")
 const RED := Color("#df8f82")
 const SUIT_MARKS := {"C": "♣", "D": "♦", "S": "♠", "H": "♥"}
 
-var game := HeartsGame.new()
+var game := HeartsGameScript.new()
 var status_label: Label
 var players_label: Label
 var trick_label: Label

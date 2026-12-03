@@ -211,6 +211,7 @@ func _empty_chess_board() -> Array:
 func _test_game_scenes() -> void:
 	var hearts_scene: PackedScene = load("res://scenes/games/hearts.tscn")
 	var chess_scene: PackedScene = load("res://scenes/games/chess.tscn")
+	var dragon_scene: PackedScene = load("res://scenes/games/dragon_farm.tscn")
 	var hearts_screen := hearts_scene.instantiate()
 	hearts_screen.get("game").set("current_player", 0)
 	root.add_child(hearts_screen)
@@ -262,6 +263,35 @@ func _test_game_scenes() -> void:
 		_check(chess_game_state.get("board")[6][4] == "P" and chess_game_state.get("white_to_move"), "New game restores the starting position.")
 	chess_screen.queue_free()
 
+	var dragon_screen := dragon_scene.instantiate()
+	root.add_child(dragon_screen)
+	await process_frame
+	_check(is_instance_valid(dragon_screen), "Emberhom screen instantiates.")
+	dragon_screen.call("_interact")
+	await process_frame
+	_check(dragon_screen.get("crops").size() == 9, "Emberhom creates a 3x3 farming plot.")
+	dragon_screen.set("selected_tool", 1)
+	dragon_screen.set("player", dragon_screen.get("plot_origin"))
+	dragon_screen.call("_on_plot_action")
+	_check(dragon_screen.get("crops").get(dragon_screen.get("player"), -1) == 1, "The Emberhom tiller works on the plot.")
+	dragon_screen.set("player", dragon_screen.get("egg_position"))
+	dragon_screen.call("_interact")
+	_check(dragon_screen.get("dragon_hatched"), "Interacting with the egg hatches Ember.")
+	dragon_screen.set("egg_found", true)
+	dragon_screen.call("_dragon_action")
+	_check(dragon_screen.get("bond") >= 1, "Ember can bond through a dragon action.")
+	dragon_screen.set("mode", "hike")
+	dragon_screen.set("enemy_position", dragon_screen.get("player"))
+	dragon_screen.set("enemy_health", 1)
+	dragon_screen.call("_attack")
+	_check(dragon_screen.get("mode") == "choice", "Defeating the hillside threat triggers the midpoint choice.")
+	dragon_screen.call("_make_choice", "war")
+	_check(dragon_screen.get("choice_made") == "war" and dragon_screen.get("quest_text").contains("March"), "The war choice starts its distinct Act I path.")
+	dragon_screen.set("mode", "choice")
+	dragon_screen.call("_make_choice", "stay")
+	_check(dragon_screen.get("choice_made") == "stay" and dragon_screen.get("quest_text").contains("Village"), "The village choice starts its distinct Act I path.")
+	dragon_screen.queue_free()
+
 func _test_hub_navigation() -> void:
 	var hub_scene: PackedScene = load("res://scenes/main.tscn")
 	var hub := hub_scene.instantiate()
@@ -270,13 +300,16 @@ func _test_hub_navigation() -> void:
 
 	var hearts_button: Button
 	var chess_button: Button
+	var dragon_button: Button
 	for item in hub.find_children("*", "Button", true, false):
 		var button := item as Button
 		if button.text == "Play Hearts":
 			hearts_button = button
 		elif button.text == "Play Chess":
 			chess_button = button
-	_check(hearts_button != null and chess_button != null, "The hub exposes both game launch buttons.")
+		elif button.text == "Play Emberhom":
+			dragon_button = button
+	_check(hearts_button != null and chess_button != null and dragon_button != null, "The hub exposes all game launch buttons.")
 	if hearts_button != null:
 		hearts_button.emit_signal("pressed")
 		var active_game: Node = hub.get("active_game")
@@ -293,6 +326,17 @@ func _test_hub_navigation() -> void:
 		await process_frame
 		var chess_game: Node = hub.get("active_game")
 		_check(chess_game != null and chess_game.name == "Chess", "The hub launches Chess.")
+		chess_game.emit_signal("exit_requested")
+		await process_frame
+	if dragon_button != null:
+		dragon_button.emit_signal("pressed")
+		await process_frame
+		var dragon_game: Node = hub.get("active_game")
+		_check(dragon_game != null and dragon_game.name == "DragonFarm", "The hub launches Emberhom.")
+		if dragon_game != null:
+			dragon_game.emit_signal("exit_requested")
+			await process_frame
+			_check(hub.get("active_game") == null, "Emberhom returns cleanly to the hub.")
 	hub.queue_free()
 	await process_frame
 
