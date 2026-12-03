@@ -14,7 +14,7 @@ The interface uses Godot controls and original colors/layouts; it does not depen
 2. Open `project.godot` in Godot, or run `godot --path .` from this folder.
 3. Choose Hearts, Chess, or Emberhom from the Game Garden hub.
 
-Run the headless rule and scene smoke tests with `godot --headless --path . --script res://tests/rules_smoke.gd`.
+Run the headless rule and scene smoke tests with Godot 4.5.1 using `godot --headless --path . --script res://tests/rules_smoke.gd`. The smoke suite covers Hearts passing and Chess special-move legality.
 
 ## Project layout
 
