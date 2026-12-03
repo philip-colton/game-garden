@@ -14,7 +14,7 @@ func _run() -> void:
 	_test_chess_checkmate_and_promotion()
 	_test_chess_special_moves()
 	await _test_game_scenes()
-	await _test_hub_navigation()
+	_test_hub_navigation()
 	if failures.is_empty():
 		print("Game Garden smoke tests passed.")
 		quit(0)
@@ -216,7 +216,6 @@ func _test_game_scenes() -> void:
 	var hearts_screen := hearts_scene.instantiate()
 	hearts_screen.get("game").set("current_player", 0)
 	root.add_child(hearts_screen)
-	await process_frame
 	_check(is_instance_valid(hearts_screen), "Hearts screen instantiates.")
 	var initial_hand_row: HFlowContainer = hearts_screen.get("hand_row")
 	_check(initial_hand_row.get_child_count() == 13, "The player's face-up hand has 13 cards.")
@@ -259,7 +258,6 @@ func _test_game_scenes() -> void:
 
 	var chess_screen := chess_scene.instantiate()
 	root.add_child(chess_screen)
-	await process_frame
 	_check(is_instance_valid(chess_screen), "Chess screen instantiates.")
 	var chess_game_state = chess_screen.get("game")
 	var square_buttons: Array = chess_screen.get("square_buttons")
@@ -280,18 +278,35 @@ func _test_game_scenes() -> void:
 
 	var dragon_screen := dragon_scene.instantiate()
 	root.add_child(dragon_screen)
-	await process_frame
 	_check(is_instance_valid(dragon_screen), "Emberhom screen instantiates.")
 	_check(dragon_screen.call("_is_in_bounds", Vector2i(31, 23)), "Emberhom expands the world beyond the initial field.")
 	_check(not dragon_screen.call("_is_in_bounds", Vector2i(32, 24)), "Emberhom keeps movement inside the world.")
 	_check(dragon_screen.get("crops").is_empty(), "Emberhom starts with a clear, larger garden.")
 	_check(dragon_screen.get("inventory").get("sunseed") > 0, "Emberhom starts with seeds in the backpack.")
+	dragon_screen.call("_toggle_inventory")
+	_check(dragon_screen.get("inventory_panel").visible, "The satchel opens from the expanded interface.")
+	_check(dragon_screen.get("inventory_details_label").text.contains("Seeds"), "The satchel shows crop and material counts.")
+	dragon_screen.call("_toggle_settings")
+	_check(dragon_screen.get("settings_panel").visible and not dragon_screen.get("inventory_panel").visible, "Settings replace the satchel overlay.")
+	dragon_screen.call("_set_music_enabled", false)
+	_check(not dragon_screen.get("music_enabled"), "Music can be disabled from settings.")
+	dragon_screen.call("_set_music_volume", 0.5)
+	_check(absf(dragon_screen.get("music_volume") - 0.5) < 0.001, "Music volume is adjustable.")
+	dragon_screen.call("_set_music_enabled", true)
+	dragon_screen.call("_toggle_settings")
 	var animation_start: float = dragon_screen.get("animation_time")
-	dragon_screen.set("player", Vector2i(5, 6))
+	dragon_screen.call("_move_player_continuously", Vector2.RIGHT, 0.1)
+	var horizontal_position: Vector2 = dragon_screen.get("player_visual_position")
 	dragon_screen.call("_process", 0.1)
 	_check(dragon_screen.get("animation_time") > animation_start, "Emberhom scenery animation advances.")
-	_check(dragon_screen.get("player_visual_position").x > 4.0, "Emberhom movement eases between tiles.")
+	_check(horizontal_position.x > 4.0 and dragon_screen.get("player").x == 4, "Emberhom movement is continuous within a tile.")
+	var diagonal_start: Vector2 = dragon_screen.get("player_visual_position")
+	dragon_screen.call("_move_player_continuously", Vector2(1, 1), 0.1)
+	var diagonal_distance: float = diagonal_start.distance_to(dragon_screen.get("player_visual_position"))
+	_check(absf(diagonal_distance - 0.44) < 0.02, "Diagonal walking keeps the same smooth movement speed.")
 	dragon_screen.set("player", Vector2i(4, 6))
+	dragon_screen.set("player_visual_position", Vector2(4, 6))
+	dragon_screen.set("player_is_moving", false)
 	var plot_tile: Vector2i = dragon_screen.get("plot_origin")
 	dragon_screen.call("_handle_map_click", _world_screen_point(dragon_screen, plot_tile), true)
 	_check(not dragon_screen.get("movement_path").is_empty(), "Clicking a plot plans a path to it.")
@@ -358,7 +373,6 @@ func _test_hub_navigation() -> void:
 	var hub_scene: PackedScene = load("res://scenes/main.tscn")
 	var hub := hub_scene.instantiate()
 	root.add_child(hub)
-	await process_frame
 
 	var hearts_button: Button
 	var chess_button: Button
@@ -374,7 +388,6 @@ func _test_hub_navigation() -> void:
 	_check(hearts_button != null and chess_button != null and dragon_button != null, "The hub exposes all game launch buttons.")
 	if dragon_button != null:
 		dragon_button.emit_signal("pressed")
-		await process_frame
 		var dragon_game: Node = hub.get("active_game")
 		_check(dragon_game != null and dragon_game.name == "DragonFarm", "The hub launches Emberhom.")
 		if dragon_game != null:
