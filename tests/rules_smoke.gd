@@ -12,6 +12,7 @@ func _initialize() -> void:
 func _run() -> void:
 	_test_hearts_round()
 	_test_chess_checkmate_and_promotion()
+	_test_chess_special_moves()
 	await _test_game_scenes()
 	await _test_hub_navigation()
 	if failures.is_empty():
@@ -24,8 +25,17 @@ func _run() -> void:
 func _test_hearts_round() -> void:
 	var game = HeartsGameScript.new()
 	_check(game.hands.size() == 4, "Hearts deals four hands.")
-	var opening_dealer: int = game.dealer
-	_check(opening_dealer >= 0 and opening_dealer < 4, "Hearts assigns a dealer.")
+	_check(game.passing_phase and game.pass_direction == "left", "The first Hearts hand passes three cards left.")
+	var initial_pass: Array = game.hands[0].slice(0, 3)
+	_check(not game.complete_passing(initial_pass.slice(0, 2)), "Hearts rejects an incomplete pass.")
+	_check(not game.complete_passing([initial_pass[0], initial_pass[0], initial_pass[1]]), "Hearts rejects duplicate pass cards.")
+	_check(game.complete_passing(initial_pass), "Hearts accepts three cards for passing.")
+	_check(not game.passing_phase and game.current_player >= 0, "Hearts starts play after all passes are exchanged.")
+	for card in initial_pass:
+		_check(not game.hands[0].has(card), "Passed Hearts cards leave the human hand.")
+		_check(game.hands[1].has(card), "Passing left delivers cards to the next player.")
+	for hand in game.hands:
+		_check(hand.size() == 13, "Each Hearts player has 13 cards after passing.")
 	for turn in range(52):
 		if game.round_over:
 			break
@@ -60,7 +70,20 @@ func _test_hearts_round() -> void:
 		points_total += score
 	_check(points_total == 26 or points_total == 78, "Hearts scoring accounts for all points, including a moon.")
 	game.deal_round()
-	_check(game.dealer == (opening_dealer + 1) % 4, "The Hearts dealer rotates between hands.")
+	_check(game.pass_direction == "right", "The second Hearts hand passes right.")
+	initial_pass = game.hands[0].slice(0, 3)
+	_check(game.complete_passing(initial_pass), "Hearts completes the rightward pass.")
+	for card in initial_pass:
+		_check(game.hands[3].has(card), "Passing right delivers cards to the previous player.")
+	game.deal_round()
+	_check(game.pass_direction == "across", "The third Hearts hand passes across.")
+	initial_pass = game.hands[0].slice(0, 3)
+	_check(game.complete_passing(initial_pass), "Hearts completes the across pass.")
+	for card in initial_pass:
+		_check(game.hands[2].has(card), "Passing across delivers cards to the opposite player.")
+	game.deal_round()
+	_check(game.pass_direction == "hold" and not game.passing_phase, "The fourth Hearts hand holds and starts without passing.")
+	_check(game.hands[game.current_player].has({"suit": "C", "rank": 2}), "The hold hand starts with the two of clubs owner.")
 
 func _test_chess_checkmate_and_promotion() -> void:
 	var game = ChessGameScript.new()
@@ -94,9 +117,102 @@ func _test_chess_checkmate_and_promotion() -> void:
 	_check(game.make_move(Vector2i(0, 1), Vector2i(0, 0)), "Chess applies a promoting pawn move.")
 	_check(game.board[0][0] == "Q", "Chess promotes pawns to queens.")
 
+func _test_chess_special_moves() -> void:
+	var game = ChessGameScript.new()
+	game.board = _empty_chess_board()
+	game.board[0][4] = "k"
+	game.board[7][4] = "K"
+	game.board[7][0] = "R"
+	game.board[7][7] = "R"
+	var white_king_moves: Array[Vector2i] = game.legal_moves_from(Vector2i(4, 7))
+	_check(white_king_moves.has(Vector2i(6, 7)), "Chess permits kingside castling when the path is clear.")
+	_check(white_king_moves.has(Vector2i(2, 7)), "Chess permits queenside castling when the path is clear.")
+	_check(game.make_move(Vector2i(4, 7), Vector2i(6, 7)), "Chess applies kingside castling.")
+	_check(game.board[7][6] == "K" and game.board[7][5] == "R", "Kingside castling moves the rook beside the king.")
+	_check(not game.white_kingside_castling and not game.white_queenside_castling, "Moving the king removes both castling rights.")
+
+	game = ChessGameScript.new()
+	game.board = _empty_chess_board()
+	game.board[0][0] = "k"
+	game.board[0][7] = "r"
+	game.board[7][4] = "K"
+	game.board[7][7] = "R"
+	game.board[0][5] = "r"
+	_check(not game.legal_moves_from(Vector2i(4, 7)).has(Vector2i(6, 7)), "Chess forbids castling through an attacked square.")
+
+	game = ChessGameScript.new()
+	game.board = _empty_chess_board()
+	game.board[0][0] = "k"
+	game.board[0][4] = "r"
+	game.board[7][4] = "K"
+	game.board[7][7] = "R"
+	_check(not game.legal_moves_from(Vector2i(4, 7)).has(Vector2i(6, 7)), "Chess forbids castling while in check.")
+
+	game = ChessGameScript.new()
+	game.board = _empty_chess_board()
+	game.board[0][4] = "k"
+	game.board[7][4] = "K"
+	game.board[7][7] = "R"
+	_check(game.make_move(Vector2i(7, 7), Vector2i(7, 6)), "Chess permits a rook to move away from its starting square.")
+	_check(game.make_move(Vector2i(4, 0), Vector2i(4, 1)), "Black can make a reply after the rook move.")
+	_check(game.make_move(Vector2i(7, 6), Vector2i(7, 7)), "Chess permits a rook to return to its starting square.")
+	_check(game.make_move(Vector2i(4, 1), Vector2i(4, 0)), "Black can complete the rook-rights sequence.")
+	_check(not game.legal_moves_from(Vector2i(4, 7)).has(Vector2i(6, 7)), "A rook returning home does not restore castling rights.")
+
+	game = ChessGameScript.new()
+	game.board = _empty_chess_board()
+	game.board[0][0] = "k"
+	game.board[0][7] = "r"
+	game.board[7][4] = "K"
+	game.board[7][7] = "R"
+	game.white_to_move = false
+	_check(game.make_move(Vector2i(7, 0), Vector2i(7, 7)), "Chess permits capturing a rook on its original square.")
+	_check(not game.white_kingside_castling, "Capturing a rook on its original square removes its castling right.")
+
+	game = ChessGameScript.new()
+	game.board = _empty_chess_board()
+	game.board[0][4] = "k"
+	game.board[0][0] = "r"
+	game.board[0][7] = "r"
+	game.board[7][4] = "K"
+	game.white_to_move = false
+	_check(game.make_move(Vector2i(4, 0), Vector2i(2, 0)), "Chess applies queenside castling for Black.")
+	_check(game.board[0][2] == "k" and game.board[0][3] == "r", "Black queenside castling moves the rook.")
+
+	game = ChessGameScript.new()
+	game.board = _empty_chess_board()
+	game.board[0][4] = "k"
+	game.board[3][4] = "P"
+	game.board[1][3] = "p"
+	game.board[7][4] = "K"
+	game.white_to_move = false
+	_check(game.make_move(Vector2i(3, 1), Vector2i(3, 3)), "Chess records a two-square pawn advance.")
+	_check(game.en_passant_target == Vector2i(3, 2), "Chess records the en-passant target square.")
+	_check(game.legal_moves_from(Vector2i(4, 3)).has(Vector2i(3, 2)), "Chess permits an en-passant capture immediately.")
+	_check(game.make_move(Vector2i(4, 3), Vector2i(3, 2)), "Chess applies an en-passant capture.")
+	_check(game.board[2][3] == "P" and game.board[3][3] == ".", "En passant moves the capturing pawn and removes the passed pawn.")
+	_check(game.en_passant_target == Vector2i(-1, -1), "The en-passant right expires after one turn.")
+
+	game = ChessGameScript.new()
+	game.board = _empty_chess_board()
+	game.board[0][4] = "k"
+	game.board[3][7] = "K"
+	game.board[3][0] = "r"
+	game.board[3][5] = "P"
+	game.board[3][6] = "p"
+	game.en_passant_target = Vector2i(6, 2)
+	_check(not game.legal_moves_from(Vector2i(5, 3)).has(Vector2i(6, 2)), "Chess rejects en passant when removing both pawns exposes its king.")
+
+func _empty_chess_board() -> Array:
+	var empty_board: Array = []
+	for _rank in 8:
+		empty_board.append([".", ".", ".", ".", ".", ".", ".", "."])
+	return empty_board
+
 func _test_game_scenes() -> void:
 	var hearts_scene: PackedScene = load("res://scenes/games/hearts.tscn")
 	var chess_scene: PackedScene = load("res://scenes/games/chess.tscn")
+	var dragon_scene: PackedScene = load("res://scenes/games/dragon_farm.tscn")
 	var hearts_screen := hearts_scene.instantiate()
 	hearts_screen.get("game").set("current_player", 0)
 	root.add_child(hearts_screen)
@@ -107,10 +223,17 @@ func _test_game_scenes() -> void:
 	var initial_players_label: Label = hearts_screen.get("players_label")
 	_check(initial_players_label.text.contains("DEALER"), "Hearts marks the dealer among the players.")
 	var hearts_game_state = hearts_screen.get("game")
+	var pass_cards: Array = hearts_game_state.get("hands")[0].slice(0, 3)
+	for card in pass_cards:
+		hearts_screen.call("_on_card_pressed", card)
+	_check(hearts_screen.get("pass_button").disabled == false, "Hearts enables passing after three cards are selected.")
+	hearts_screen.call("_on_pass_pressed")
+	_check(not hearts_game_state.get("passing_phase"), "The Hearts screen submits the selected pass.")
 	var hands: Array = hearts_game_state.get("hands")
 	hands[0] = [{"suit": "C", "rank": 2}]
 	hearts_game_state.set("tricks_played", 0)
 	hearts_game_state.set("hearts_broken", false)
+	hearts_game_state.set("current_player", 0)
 	hearts_screen.call("_refresh")
 	await process_frame
 	var hand_row: HFlowContainer = hearts_screen.get("hand_row")
@@ -155,6 +278,35 @@ func _test_game_scenes() -> void:
 		_check(chess_game_state.get("board")[6][4] == "P" and chess_game_state.get("white_to_move"), "New game restores the starting position.")
 	chess_screen.queue_free()
 
+	var dragon_screen := dragon_scene.instantiate()
+	root.add_child(dragon_screen)
+	await process_frame
+	_check(is_instance_valid(dragon_screen), "Emberhom screen instantiates.")
+	dragon_screen.call("_interact")
+	await process_frame
+	_check(dragon_screen.get("crops").size() == 9, "Emberhom creates a 3x3 farming plot.")
+	dragon_screen.set("selected_tool", 1)
+	dragon_screen.set("player", dragon_screen.get("plot_origin"))
+	dragon_screen.call("_on_plot_action")
+	_check(dragon_screen.get("crops").get(dragon_screen.get("player"), -1) == 1, "The Emberhom tiller works on the plot.")
+	dragon_screen.set("player", dragon_screen.get("egg_position"))
+	dragon_screen.call("_interact")
+	_check(dragon_screen.get("dragon_hatched"), "Interacting with the egg hatches Ember.")
+	dragon_screen.set("egg_found", true)
+	dragon_screen.call("_dragon_action")
+	_check(dragon_screen.get("bond") >= 1, "Ember can bond through a dragon action.")
+	dragon_screen.set("mode", "hike")
+	dragon_screen.set("enemy_position", dragon_screen.get("player"))
+	dragon_screen.set("enemy_health", 1)
+	dragon_screen.call("_attack")
+	_check(dragon_screen.get("mode") == "choice", "Defeating the hillside threat triggers the midpoint choice.")
+	dragon_screen.call("_make_choice", "war")
+	_check(dragon_screen.get("choice_made") == "war" and dragon_screen.get("quest_text").contains("March"), "The war choice starts its distinct Act I path.")
+	dragon_screen.set("mode", "choice")
+	dragon_screen.call("_make_choice", "stay")
+	_check(dragon_screen.get("choice_made") == "stay" and dragon_screen.get("quest_text").contains("Village"), "The village choice starts its distinct Act I path.")
+	dragon_screen.queue_free()
+
 func _test_hub_navigation() -> void:
 	var hub_scene: PackedScene = load("res://scenes/main.tscn")
 	var hub := hub_scene.instantiate()
@@ -163,13 +315,16 @@ func _test_hub_navigation() -> void:
 
 	var hearts_button: Button
 	var chess_button: Button
+	var dragon_button: Button
 	for item in hub.find_children("*", "Button", true, false):
 		var button := item as Button
 		if button.text == "Play Hearts":
 			hearts_button = button
 		elif button.text == "Play Chess":
 			chess_button = button
-	_check(hearts_button != null and chess_button != null, "The hub exposes both game launch buttons.")
+		elif button.text == "Play Emberhom":
+			dragon_button = button
+	_check(hearts_button != null and chess_button != null and dragon_button != null, "The hub exposes all game launch buttons.")
 	if hearts_button != null:
 		hearts_button.emit_signal("pressed")
 		var active_game: Node = hub.get("active_game")
@@ -186,6 +341,17 @@ func _test_hub_navigation() -> void:
 		await process_frame
 		var chess_game: Node = hub.get("active_game")
 		_check(chess_game != null and chess_game.name == "Chess", "The hub launches Chess.")
+		chess_game.emit_signal("exit_requested")
+		await process_frame
+	if dragon_button != null:
+		dragon_button.emit_signal("pressed")
+		await process_frame
+		var dragon_game: Node = hub.get("active_game")
+		_check(dragon_game != null and dragon_game.name == "DragonFarm", "The hub launches Emberhom.")
+		if dragon_game != null:
+			dragon_game.emit_signal("exit_requested")
+			await process_frame
+			_check(hub.get("active_game") == null, "Emberhom returns cleanly to the hub.")
 	hub.queue_free()
 	await process_frame
 

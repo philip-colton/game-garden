@@ -2,6 +2,8 @@ extends Control
 
 signal exit_requested
 
+const HeartsGameScript = preload("res://scripts/hearts_game.gd")
+
 const INK := Color("#172728")
 const PAPER := Color("#f3eddf")
 const MUTED := Color("#b7c8bb")
@@ -11,17 +13,17 @@ const CARD_SIZE := Vector2(70, 100)
 const BACK_SIZE := Vector2(42, 58)
 const BACK_STEP := 11.0
 
-var game := HeartsGame.new()
+var game := HeartsGameScript.new()
 var status_label: Label
 var players_label: Label
 var table_play_area: Control
 var opponent_hands_layer: Control
 var trick_cards_layer: Control
 var hand_row: HFlowContainer
+var pass_button: Button
 var round_button: Button
 var last_trick_notice := ""
-var last_completed_trick: Array[Dictionary] = []
-var opponent_hand_cards: Array = [[], [], [], []]
+var selected_passing_cards: Array[Dictionary] = []
 
 func _ready() -> void:
 	_build_screen()
@@ -117,6 +119,12 @@ func _build_screen() -> void:
 	hand_row.custom_minimum_size.y = CARD_SIZE.y
 	page.add_child(hand_row)
 
+	pass_button = Button.new()
+	pass_button.text = "Pass selected cards"
+	pass_button.custom_minimum_size = Vector2(0, 42)
+	pass_button.pressed.connect(_on_pass_pressed)
+	page.add_child(pass_button)
+
 	round_button = Button.new()
 	round_button.text = "Deal another hand"
 	round_button.custom_minimum_size = Vector2(0, 42)
@@ -126,7 +134,9 @@ func _build_screen() -> void:
 
 func _refresh(animate_play: bool = false, animate_deal: bool = false) -> void:
 	var status := ""
-	if game.round_over:
+	if game.passing_phase:
+		status = "Choose 3 cards to pass %s." % game.pass_direction
+	elif game.round_over:
 		if game.match_over:
 			status = "%s wins the match!  Final scores: %s" % [
 				game.player_names[game.match_winner], _score_text()
@@ -143,10 +153,11 @@ func _refresh(animate_play: bool = false, animate_deal: bool = false) -> void:
 		else:
 			status = "%s is thinking…" % game.player_names[game.current_player]
 	status_label.text = status
-	if animate_play:
-		status_label.scale = Vector2(0.94, 0.94)
-		var turn_tween := create_tween()
-		turn_tween.tween_property(status_label, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	pass_button.visible = game.passing_phase
+	pass_button.text = "Pass %d selected card%s" % [
+		selected_passing_cards.size(), "" if selected_passing_cards.size() == 1 else "s"
+	]
+	pass_button.disabled = selected_passing_cards.size() != 3
 
 	var player_lines: Array[String] = []
 	for player in 4:
@@ -165,17 +176,19 @@ func _refresh(animate_play: bool = false, animate_deal: bool = false) -> void:
 		child.queue_free()
 	for i in game.cards_for(0).size():
 		var card: Dictionary = game.cards_for(0)[i]
-		var button := HeartsPlayingCard.new()
-		button.set_card(card)
-		button.custom_minimum_size = CARD_SIZE
-		if animate_deal:
-			button.modulate.a = 0.0
-		button.add_theme_font_size_override("font_size", 22)
-		button.add_theme_stylebox_override("normal", _card_style(Color("#f7f3e8")))
-		button.add_theme_stylebox_override("hover", _card_style(Color("#fffaf0")))
-		button.add_theme_stylebox_override("pressed", _card_style(Color("#e9dfc9")))
-		button.add_theme_stylebox_override("disabled", _card_style(Color("#c6c4b8")))
-		button.disabled = game.current_player != 0 or game.round_over or not game.legal_cards(0).has(card)
+		var button := Button.new()
+		button.text = _card_text(card)
+		button.custom_minimum_size = Vector2(64, 82)
+		button.add_theme_font_size_override("font_size", 17)
+		var color: Color = RED if card["suit"] == "H" or card["suit"] == "D" else INK
+		button.add_theme_color_override("font_color", color)
+		var card_color := Color("#e8bf72") if selected_passing_cards.has(card) else Color("#f3eddf")
+		button.add_theme_stylebox_override("normal", _card_style(card_color))
+		button.add_theme_stylebox_override("hover", _card_style(Color("#fff8e9")))
+		button.add_theme_stylebox_override("disabled", _card_style(Color("#a5afa4")))
+		button.disabled = not game.passing_phase and (
+			game.current_player != 0 or game.round_over or not game.legal_cards(0).has(card)
+		)
 		button.pressed.connect(_on_card_pressed.bind(card))
 		hand_row.add_child(button)
 
@@ -308,7 +321,7 @@ func _local_position(parent: Control, table_position: Vector2) -> Vector2:
 	return parent.get_global_transform().affine_inverse() * global_position
 
 func _advance_bots() -> void:
-	while not game.round_over and game.current_player != 0:
+	while not game.round_over and not game.passing_phase and game.current_player != 0:
 		await get_tree().create_timer(0.32).timeout
 		var card := game.choose_bot_card()
 		if card.is_empty():
@@ -323,7 +336,14 @@ func _advance_bots() -> void:
 				_refresh()
 
 func _on_card_pressed(card: Dictionary) -> void:
-	var result := _play_card(card)
+	if game.passing_phase:
+		if selected_passing_cards.has(card):
+			selected_passing_cards.erase(card)
+		elif selected_passing_cards.size() < 3:
+			selected_passing_cards.append(card)
+		_refresh()
+		return
+	var result := game.play_card(card)
 	if not result["played"]:
 		return
 	_record_trick_notice(result)
@@ -332,29 +352,19 @@ func _on_card_pressed(card: Dictionary) -> void:
 		call_deferred("_clear_completed_trick")
 	call_deferred("_advance_bots")
 
-func _play_card(card: Dictionary) -> Dictionary:
-	var prior_plays: Array[Dictionary] = []
-	for play in game.trick:
-		prior_plays.append(play.duplicate(true))
-	var result := game.play_card(card)
-	if result["played"]:
-		if result["trick_complete"]:
-			prior_plays.append({"player": result["player"], "card": result["card"]})
-			last_completed_trick = prior_plays
-		else:
-			last_completed_trick.clear()
-	return result
-
-func _clear_completed_trick() -> void:
-	await get_tree().create_timer(0.62).timeout
-	if game.trick.is_empty():
-		last_completed_trick.clear()
-		_refresh()
+func _on_pass_pressed() -> void:
+	if not game.complete_passing(selected_passing_cards):
+		return
+	selected_passing_cards.clear()
+	_refresh()
+	call_deferred("_advance_bots")
 
 func _on_round_button() -> void:
 	if game.match_over:
 		game.scores = [0, 0, 0, 0]
+		game.rounds_dealt = 0
 	game.deal_round()
+	selected_passing_cards.clear()
 	last_trick_notice = ""
 	last_completed_trick.clear()
 	_refresh(false, true)

@@ -6,6 +6,11 @@ var white_to_move := true
 var selected_from := Vector2i(-1, -1)
 var game_over := false
 var result_text := ""
+var white_kingside_castling := true
+var white_queenside_castling := true
+var black_kingside_castling := true
+var black_queenside_castling := true
+var en_passant_target := Vector2i(-1, -1)
 
 func _init() -> void:
 	reset()
@@ -25,6 +30,11 @@ func reset() -> void:
 	selected_from = Vector2i(-1, -1)
 	game_over = false
 	result_text = "White to move."
+	white_kingside_castling = true
+	white_queenside_castling = true
+	black_kingside_castling = true
+	black_queenside_castling = true
+	en_passant_target = Vector2i(-1, -1)
 
 func legal_moves_from(origin: Vector2i) -> Array[Vector2i]:
 	var moves: Array[Vector2i] = []
@@ -35,8 +45,15 @@ func legal_moves_from(origin: Vector2i) -> Array[Vector2i]:
 		return moves
 	for destination in _pseudo_moves(origin):
 		var candidate := _copy_board(board)
+		if piece.to_lower() == "p" and destination == en_passant_target and destination.x != origin.x:
+			candidate[origin.y][destination.x] = "."
 		candidate[destination.y][destination.x] = piece
 		candidate[origin.y][origin.x] = "."
+		if piece.to_lower() == "k" and absi(destination.x - origin.x) == 2:
+			var rook_from_x := 7 if destination.x > origin.x else 0
+			var rook_to_x := 5 if destination.x > origin.x else 3
+			candidate[origin.y][rook_to_x] = candidate[origin.y][rook_from_x]
+			candidate[origin.y][rook_from_x] = "."
 		if piece == "P" and destination.y == 0:
 			candidate[destination.y][destination.x] = "Q"
 		elif piece == "p" and destination.y == 7:
@@ -49,12 +66,29 @@ func make_move(origin: Vector2i, destination: Vector2i) -> bool:
 	if not legal_moves_from(origin).has(destination):
 		return false
 	var piece: String = board[origin.y][origin.x]
+	var captured_piece: String = board[destination.y][destination.x]
+	var is_en_passant := piece.to_lower() == "p" and destination == en_passant_target and (
+		destination.x != origin.x and captured_piece == "."
+	)
+	if is_en_passant:
+		captured_piece = board[origin.y][destination.x]
+		board[origin.y][destination.x] = "."
+	_clear_castling_rights_for_piece(piece, origin)
+	_clear_castling_rights_for_piece(captured_piece, destination)
 	board[destination.y][destination.x] = piece
 	board[origin.y][origin.x] = "."
+	if piece.to_lower() == "k" and absi(destination.x - origin.x) == 2:
+		var rook_from_x := 7 if destination.x > origin.x else 0
+		var rook_to_x := 5 if destination.x > origin.x else 3
+		board[origin.y][rook_to_x] = board[origin.y][rook_from_x]
+		board[origin.y][rook_from_x] = "."
 	if piece == "P" and destination.y == 0:
 		board[destination.y][destination.x] = "Q"
 	elif piece == "p" and destination.y == 7:
 		board[destination.y][destination.x] = "q"
+	en_passant_target = Vector2i(-1, -1)
+	if piece.to_lower() == "p" and absi(destination.y - origin.y) == 2:
+		en_passant_target = Vector2i(origin.x, int((origin.y + destination.y) / 2))
 	white_to_move = not white_to_move
 	selected_from = Vector2i(-1, -1)
 	var side_name := "White" if white_to_move else "Black"
@@ -95,6 +129,10 @@ func _pseudo_moves(origin: Vector2i) -> Array[Vector2i]:
 			var capture := origin + Vector2i(dx, direction)
 			if _inside(capture) and board[capture.y][capture.x] != "." and board[capture.y][capture.x].to_lower() != "k" and _is_white(board[capture.y][capture.x]) != white:
 				moves.append(capture)
+			elif capture == en_passant_target and _inside(capture):
+				var adjacent_pawn: String = board[origin.y][capture.x]
+				if adjacent_pawn == ("p" if white else "P"):
+					moves.append(capture)
 	elif kind == "n":
 		for offset in [
 			Vector2i(1, 2), Vector2i(2, 1), Vector2i(2, -1), Vector2i(1, -2),
@@ -106,6 +144,10 @@ func _pseudo_moves(origin: Vector2i) -> Array[Vector2i]:
 			for dy in range(-1, 2):
 				if dx != 0 or dy != 0:
 					_add_if_available(moves, origin + Vector2i(dx, dy), white)
+		if _can_castle(white, true):
+			moves.append(Vector2i(6, origin.y))
+		if _can_castle(white, false):
+			moves.append(Vector2i(2, origin.y))
 	else:
 		var directions: Array[Vector2i] = []
 		if kind == "b" or kind == "q":
@@ -123,6 +165,55 @@ func _pseudo_moves(origin: Vector2i) -> Array[Vector2i]:
 					break
 				target += direction
 	return moves
+
+func _can_castle(white: bool, kingside: bool) -> bool:
+	var row := 7 if white else 0
+	var king := "K" if white else "k"
+	var rook := "R" if white else "r"
+	var allowed := false
+	if white:
+		allowed = white_kingside_castling if kingside else white_queenside_castling
+	else:
+		allowed = black_kingside_castling if kingside else black_queenside_castling
+	if not allowed or board[row][4] != king:
+		return false
+	var rook_x := 7 if kingside else 0
+	if board[row][rook_x] != rook:
+		return false
+	var empty_files: Array = [5, 6] if kingside else [1, 2, 3]
+	for file in empty_files:
+		if board[row][file] != ".":
+			return false
+	var enemy_white := not white
+	var start_square := Vector2i(4, row)
+	if _is_attacked(board, start_square, enemy_white):
+		return false
+	var transit_files: Array = [5, 6] if kingside else [3, 2]
+	for file in transit_files:
+		var transit_board := _copy_board(board)
+		transit_board[row][4] = "."
+		transit_board[row][file] = king
+		if _is_attacked(transit_board, Vector2i(file, row), enemy_white):
+			return false
+	return true
+
+func _clear_castling_rights_for_piece(piece: String, square: Vector2i) -> void:
+	if piece == "K":
+		white_kingside_castling = false
+		white_queenside_castling = false
+	elif piece == "k":
+		black_kingside_castling = false
+		black_queenside_castling = false
+	elif piece == "R":
+		if square == Vector2i(7, 7):
+			white_kingside_castling = false
+		elif square == Vector2i(0, 7):
+			white_queenside_castling = false
+	elif piece == "r":
+		if square == Vector2i(7, 0):
+			black_kingside_castling = false
+		elif square == Vector2i(0, 0):
+			black_queenside_castling = false
 
 func _add_if_available(moves: Array[Vector2i], target: Vector2i, white: bool) -> void:
 	if _inside(target) and (board[target.y][target.x] == "." or (

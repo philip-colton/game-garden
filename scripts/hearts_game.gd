@@ -3,6 +3,7 @@ extends RefCounted
 
 const PLAYER_COUNT := 4
 const TARGET_SCORE := 100
+const PASS_DIRECTIONS := ["left", "right", "across", "hold"]
 
 var player_names: Array[String] = ["You", "Juniper", "Moss", "Rowan"]
 var hands: Array = []
@@ -16,7 +17,9 @@ var hearts_broken := false
 var round_over := false
 var match_over := false
 var match_winner := -1
-var dealer := -1
+var rounds_dealt := 0
+var passing_phase := false
+var pass_direction := "left"
 
 func _init() -> void:
 	deal_round()
@@ -34,6 +37,9 @@ func deal_round() -> void:
 	round_over = false
 	match_over = false
 	match_winner = -1
+	pass_direction = PASS_DIRECTIONS[rounds_dealt % PASS_DIRECTIONS.size()]
+	rounds_dealt += 1
+	passing_phase = pass_direction != "hold"
 
 	var deck: Array[Dictionary] = []
 	for suit in ["C", "D", "S", "H"]:
@@ -44,13 +50,13 @@ func deal_round() -> void:
 		hands[i % PLAYER_COUNT].append(deck[i])
 	for hand in hands:
 		hand.sort_custom(_card_less)
-	current_player = _find_card_owner("C", 2)
+	current_player = _find_card_owner("C", 2) if not passing_phase else -1
 
 func cards_for(player: int) -> Array:
 	return hands[player]
 
 func legal_cards(player: int) -> Array:
-	if round_over or player != current_player:
+	if round_over or passing_phase or player != current_player:
 		return []
 	var hand: Array = hands[player]
 	if trick.is_empty():
@@ -73,6 +79,36 @@ func legal_cards(player: int) -> Array:
 		if not allowed_first_trick.is_empty():
 			hand = allowed_first_trick
 	return hand.duplicate()
+
+func complete_passing(selected_cards: Array) -> bool:
+	if not passing_phase or selected_cards.size() != 3:
+		return false
+	var player_hand: Array = hands[0]
+	for card in selected_cards:
+		if not player_hand.has(card):
+			return false
+	var unique_cards: Array = []
+	for card in selected_cards:
+		if unique_cards.has(card):
+			return false
+		unique_cards.append(card)
+
+	var outgoing: Array = [selected_cards.duplicate(), [], [], []]
+	for player in range(1, PLAYER_COUNT):
+		outgoing[player] = _choose_bot_pass_cards(hands[player])
+
+	for player in PLAYER_COUNT:
+		var recipient := _pass_recipient(player)
+		for card in outgoing[player]:
+			hands[player].erase(card)
+		for card in outgoing[player]:
+			hands[recipient].append(card)
+	for hand in hands:
+		hand.sort_custom(_card_less)
+
+	passing_phase = false
+	current_player = _find_card_owner("C", 2)
+	return true
 
 func play_card(card: Dictionary) -> Dictionary:
 	var result := {"played": false, "trick_complete": false, "round_complete": false}
@@ -149,6 +185,31 @@ func choose_bot_card() -> Dictionary:
 		return a_cost < b_cost
 	)
 	return choices[0]
+
+func _choose_bot_pass_cards(hand: Array) -> Array:
+	var choices: Array = hand.duplicate()
+	choices.sort_custom(func(a, b): return _pass_card_cost(a) > _pass_card_cost(b))
+	return choices.slice(0, 3)
+
+func _pass_card_cost(card: Dictionary) -> int:
+	if card["suit"] == "S" and card["rank"] == 12:
+		return 1000
+	if card["suit"] == "S":
+		return 100 + card["rank"]
+	if card["suit"] == "H":
+		return 40 + card["rank"]
+	return card["rank"]
+
+func _pass_recipient(player: int) -> int:
+	match pass_direction:
+		"left":
+			return (player + 1) % PLAYER_COUNT
+		"right":
+			return (player + PLAYER_COUNT - 1) % PLAYER_COUNT
+		"across":
+			return (player + 2) % PLAYER_COUNT
+		_:
+			return player
 
 func _find_card_owner(suit: String, rank: int) -> int:
 	for player in PLAYER_COUNT:

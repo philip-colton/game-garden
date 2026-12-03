@@ -2,6 +2,8 @@ extends Control
 
 signal exit_requested
 
+const ChessGameScript = preload("res://scripts/chess_game.gd")
+
 const INK := Color("#172728")
 const PAPER := Color("#f3eddf")
 const MUTED := Color("#b7c8bb")
@@ -14,7 +16,7 @@ const PIECES := {
 	"k": "♚", "q": "♛", "r": "♜", "b": "♝", "n": "♞", "p": "♟"
 }
 
-var game := ChessGame.new()
+var game := ChessGameScript.new()
 var board_grid: GridContainer
 var status_label: Label
 var square_buttons: Array[Button] = []
@@ -86,7 +88,7 @@ func _build_screen() -> void:
 				board_grid.add_child(button)
 
 	var note := Label.new()
-	note.text = "Select a piece, then choose a highlighted square · Pawns promote to queens · Castling and en passant are not included yet"
+	note.text = "Select a piece, then choose a highlighted square · Pawns promote to queens · Castling and en passant are supported"
 	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	note.add_theme_font_size_override("font_size", 13)
 	note.add_theme_color_override("font_color", MUTED)
